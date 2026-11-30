@@ -27,6 +27,7 @@ import {
   School,
   Building2,
   Palette,
+  Briefcase,
 } from 'lucide-react';
 import Link from 'next/link';
 
@@ -42,6 +43,8 @@ interface UserBalance {
   classes_online?: number;
   salary_cash?: number;
   salary_online?: number;
+  client_cash_received?: number;
+  client_online_received?: number;
   kharcha_cash: number;
   kharcha_online: number;
   resin_cash_received?: number;
@@ -79,6 +82,7 @@ export default function AvailableMoneyPage() {
   const [recentSalary, setRecentSalary] = useState<any[]>([]);
   const [recentResinOrders, setRecentResinOrders] = useState<any[]>([]);
   const [recentResinExpenses, setRecentResinExpenses] = useState<any[]>([]);
+  const [recentClientEarnings, setRecentClientEarnings] = useState<any[]>([]);
   const [salarySummary, setSalarySummary] = useState<any | null>(null);
   const [logsLoading, setLogsLoading] = useState(true);
 
@@ -157,7 +161,25 @@ export default function AvailableMoneyPage() {
         setRecentResinExpenses([]);
       }
 
-      await Promise.all([kharchaPromise, familyPromise, salaryPromise, resinOrdersPromise, resinExpensesPromise]);
+      // 5. Fetch Client Earnings if Shrikesh
+      let clientEarningsPromise = Promise.resolve();
+      if (effectiveUser === 'shrikesh') {
+        clientEarningsPromise = fetch('/api/client-earnings?user_id=shrikesh')
+          .then(r => r.ok ? r.json() : { earnings: [] })
+          .then(d => setRecentClientEarnings((d.earnings || []).slice(0, 5)))
+          .catch(() => setRecentClientEarnings([]));
+      } else {
+        setRecentClientEarnings([]);
+      }
+
+      await Promise.all([
+        kharchaPromise,
+        familyPromise,
+        salaryPromise,
+        resinOrdersPromise,
+        resinExpensesPromise,
+        clientEarningsPromise,
+      ]);
     } catch (e) {
       console.error(e);
     } finally {
@@ -332,6 +354,14 @@ export default function AvailableMoneyPage() {
                   </span>
                 </>
               )}
+              {Number(balance?.client_cash_received || 0) > 0 && (
+                <>
+                  <span>•</span>
+                  <span className="flex items-center gap-1 text-emerald-300">
+                    +₹{Number(balance?.client_cash_received || 0).toLocaleString('en-IN')} client
+                  </span>
+                </>
+              )}
               {Number(balance?.classes_cash || 0) > 0 && (
                 <>
                   <span>•</span>
@@ -398,6 +428,14 @@ export default function AvailableMoneyPage() {
                   <span>•</span>
                   <span className="flex items-center gap-1 text-emerald-300">
                     +₹{Number(balance?.salary_online || 0).toLocaleString('en-IN')} salary
+                  </span>
+                </>
+              )}
+              {Number(balance?.client_online_received || 0) > 0 && (
+                <>
+                  <span>•</span>
+                  <span className="flex items-center gap-1 text-emerald-300">
+                    +₹{Number(balance?.client_online_received || 0).toLocaleString('en-IN')} client
                   </span>
                 </>
               )}
@@ -868,6 +906,8 @@ export default function AvailableMoneyPage() {
                           className="flex items-center justify-between p-2 rounded-xl bg-pink-50/40 border border-pink-100 text-xs"
                         >
                           <div>
+                            <p className="font-bold text-slate-800">{order.product_name}</p>
+                            <span className="text-[10px] text-slate-400">{order.order_no} • {order.payment_mode?.toUpperCase()}</span>
                             <p className="font-bold text-slate-800">{order.customer_name}</p>
                             <span className="text-[10px] text-slate-400">{order.payment_mode?.toUpperCase()} {order.order_date ? `• ${new Date(order.order_date).toLocaleDateString('en-IN')}` : ''}</span>
                           </div>
@@ -902,6 +942,96 @@ export default function AvailableMoneyPage() {
                 >
                   <Palette className="w-3.5 h-3.5" />
                   <span>Open Resin Accounts</span>
+                  <ExternalLink className="w-3.5 h-3.5 ml-1" />
+                </Link>
+              </div>
+            </div>
+          )}
+
+          {/* Card 5: Client Earnings Channel (Shrikesh only) */}
+          {effectiveUser === 'shrikesh' && (
+            <div className="bg-white rounded-3xl border border-emerald-200/90 p-6 shadow-sm flex flex-col justify-between hover:shadow-md transition-all">
+              <div>
+                <div className="flex items-center justify-between pb-3 border-b border-emerald-100 mb-4">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-10 h-10 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center font-bold">
+                      <Briefcase className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <h3 className="font-bold text-slate-800 text-sm">Client Earnings</h3>
+                      <p className="text-[11px] text-emerald-600 font-medium">Freelance &amp; Client Projects</p>
+                    </div>
+                  </div>
+                  <Link
+                    href="/client-earnings"
+                    className="p-1.5 rounded-xl text-emerald-600 hover:bg-emerald-50 transition-colors"
+                    title="Open Client Earnings"
+                  >
+                    <ExternalLink className="w-4 h-4" />
+                  </Link>
+                </div>
+
+                {/* Stats row */}
+                <div className="grid grid-cols-2 gap-2 mb-4">
+                  <div className="bg-emerald-50/70 border border-emerald-100 rounded-xl p-2.5">
+                    <span className="text-[10px] font-bold uppercase text-emerald-700 block">Total Received</span>
+                    <span className="text-base font-black text-emerald-700">
+                      +₹{(Number(balance?.client_cash_received || 0) + Number(balance?.client_online_received || 0)).toLocaleString('en-IN')}
+                    </span>
+                    <span className="text-[10px] text-slate-400 block mt-0.5">
+                      Online ₹{Number(balance?.client_online_received || 0).toLocaleString('en-IN')} • Cash ₹{Number(balance?.client_cash_received || 0).toLocaleString('en-IN')}
+                    </span>
+                  </div>
+                  <div className="bg-sky-50/70 border border-sky-100 rounded-xl p-2.5">
+                    <span className="text-[10px] font-bold uppercase text-sky-700 block">Online Channel</span>
+                    <span className="text-base font-black text-sky-700">
+                      +₹{Number(balance?.client_online_received || 0).toLocaleString('en-IN')}
+                    </span>
+                    <span className="text-[10px] text-slate-400 block mt-0.5">
+                      UPI / Bank Transfer
+                    </span>
+                  </div>
+                </div>
+
+                {/* Recent Client Earnings List */}
+                <div className="space-y-2">
+                  <span className="text-[11px] font-bold uppercase text-slate-400 block">Recent Client Payouts</span>
+                  {logsLoading ? (
+                    <div className="py-6 flex justify-center text-slate-400">
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    </div>
+                  ) : recentClientEarnings.length === 0 ? (
+                    <p className="text-xs text-slate-400 py-3 text-center">No client earnings recorded yet</p>
+                  ) : (
+                    <div className="space-y-1.5">
+                      {recentClientEarnings.slice(0, 3).map((item: any) => (
+                        <div
+                          key={`client-${item.id}`}
+                          className="flex items-center justify-between p-2 rounded-xl bg-emerald-50/40 border border-emerald-100 text-xs"
+                        >
+                          <div>
+                            <p className="font-bold text-slate-800">{item.project_name}</p>
+                            <span className="text-[10px] text-slate-400">
+                              {item.client_name} • {item.payment_mode} {item.earning_date ? `• ${new Date(item.earning_date).toLocaleDateString('en-IN')}` : ''}
+                            </span>
+                          </div>
+                          <span className="font-black text-emerald-700">
+                            +₹{Number(item.amount).toLocaleString('en-IN')}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div className="pt-4 mt-4 border-t border-slate-100">
+                <Link
+                  href="/client-earnings"
+                  className="w-full py-2 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white font-bold text-xs rounded-xl flex items-center justify-center gap-1.5 transition-all shadow-sm shadow-emerald-200"
+                >
+                  <Briefcase className="w-3.5 h-3.5" />
+                  <span>Open Client Earnings</span>
                   <ExternalLink className="w-3.5 h-3.5 ml-1" />
                 </Link>
               </div>

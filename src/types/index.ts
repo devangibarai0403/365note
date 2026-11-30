@@ -88,6 +88,7 @@ export interface SchoolItem {
   paid_leaves_days?: number;
   per_leave_cut?: number;
   joining_date?: string;
+  end_date?: string | null;
   notes?: string;
   is_active: boolean;
   created_at: string;
@@ -118,6 +119,17 @@ export interface SchoolDailyStatus {
   created_at: string;
 }
 
+export interface OfficeDocument {
+  id: string;
+  office_id: string;
+  document_title: string;
+  document_type: string;
+  file_url: string;
+  file_name: string;
+  file_size?: number;
+  created_at: string;
+}
+
 export interface OfficeItem {
   id: string;
   company_name: string;
@@ -125,8 +137,12 @@ export interface OfficeItem {
   monthly_salary?: number;
   paid_leaves_days?: number;
   per_leave_cut?: number;
+  joining_date?: string;
+  end_date?: string | null;
+  is_active?: boolean;
   notes?: string;
   created_at: string;
+  documents?: OfficeDocument[];
 }
 
 export interface OfficeDailyStatus {
@@ -266,6 +282,20 @@ export interface ResinExpense {
   amount: number;
   payment_mode: ResinPaymentMode;
   expense_date: string;
+  notes?: string;
+  created_by?: string;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface ClientEarning {
+  id: string;
+  user_id: string;
+  client_name: string;
+  project_name: string;
+  amount: number;
+  payment_mode: 'Online' | 'Cash' | 'online' | 'cash';
+  earning_date: string;
   notes?: string;
   created_by?: string;
   created_at?: string;

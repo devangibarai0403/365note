@@ -5,10 +5,12 @@ import { decodeSession } from './lib/session';
 export function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
+  // Allow static files, api routes, favicon, login page, and public devangi resin studio catalogue
   // Allow static files, api routes, favicon, and login page
   if (
     pathname.startsWith('/_next') ||
     pathname.startsWith('/api') ||
+    pathname.startsWith('/devangiresinstudio') ||
     pathname.startsWith('/favicon.ico') ||
     pathname === '/login'
   ) {
@@ -35,9 +37,10 @@ export function middleware(request: NextRequest) {
 
   // 1. Devangi Route Restrictions
   if (role === 'devangi') {
-    // Devangi must not have Office, Excel Import, or Admin Calendar access
+    // Devangi must not have Office, Client Earnings, Excel Import, or Admin Calendar access
     if (
       pathname.startsWith('/office') ||
+      pathname.startsWith('/client-earnings') ||
       pathname.startsWith('/excel-import') ||
       pathname.startsWith('/calendar')
     ) {

@@ -23,6 +23,7 @@ export async function GET() {
         paid_leaves_days,
         per_leave_cut,
         TO_CHAR(joining_date, 'YYYY-MM-DD') as joining_date, 
+        TO_CHAR(end_date, 'YYYY-MM-DD') as end_date, 
         notes, 
         is_active, 
         created_at
@@ -70,23 +71,24 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const { name, monthly_salary, paid_leaves_days, per_leave_cut, joining_date, notes } = await req.json();
+    const { name, monthly_salary, paid_leaves_days, per_leave_cut, joining_date, end_date, notes } = await req.json();
 
-    if (!name) {
+    if (!name || !name.trim()) {
       return NextResponse.json({ error: 'School name is required' }, { status: 400 });
     }
 
     const res = await query<SchoolItem>(
-      `INSERT INTO public.schools (name, monthly_salary, paid_leaves_days, per_leave_cut, joining_date, notes)
-       VALUES ($1, $2, $3, $4, $5, $6)
-       RETURNING id, name, monthly_salary, paid_leaves_days, per_leave_cut, TO_CHAR(joining_date, 'YYYY-MM-DD') as joining_date, notes, is_active, created_at`,
+      `INSERT INTO public.schools (name, monthly_salary, paid_leaves_days, per_leave_cut, joining_date, end_date, notes)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)
+       RETURNING id, name, monthly_salary, paid_leaves_days, per_leave_cut, TO_CHAR(joining_date, 'YYYY-MM-DD') as joining_date, TO_CHAR(end_date, 'YYYY-MM-DD') as end_date, notes, is_active, created_at`,
       [
         name.trim(),
         Number(monthly_salary || 0),
         Number(paid_leaves_days || 0),
         Number(per_leave_cut || 0),
         joining_date || null,
-        notes || null,
+        end_date || null,
+        notes ? notes.trim() : null,
       ]
     );
 
@@ -112,39 +114,53 @@ export async function PUT(req: NextRequest) {
   }
 
   try {
-    const { id, name, monthly_salary, paid_leaves_days, per_leave_cut, joining_date, notes, is_active } = await req.json();
+    const { id, name, monthly_salary, paid_leaves_days, per_leave_cut, joining_date, end_date, notes, is_active } = await req.json();
 
     if (!id) {
       return NextResponse.json({ error: 'School ID is required' }, { status: 400 });
     }
 
+    const currentSchoolRes = await query('SELECT * FROM public.schools WHERE id = $1', [id]);
+    if (currentSchoolRes.rows.length === 0) {
+      return NextResponse.json({ error: 'School not found' }, { status: 404 });
+    }
+
+    const current = currentSchoolRes.rows[0];
+
+    const finalName = name !== undefined ? (name ? name.trim() : current.name) : current.name;
+    const finalSalary = monthly_salary !== undefined ? Number(monthly_salary) : Number(current.monthly_salary || 0);
+    const finalPaidLeaves = paid_leaves_days !== undefined ? Number(paid_leaves_days) : Number(current.paid_leaves_days || 0);
+    const finalPerLeaveCut = per_leave_cut !== undefined ? Number(per_leave_cut) : Number(current.per_leave_cut || 0);
+    const finalJoiningDate = joining_date !== undefined ? (joining_date || null) : current.joining_date;
+    const finalEndDate = end_date !== undefined ? (end_date || null) : current.end_date;
+    const finalNotes = notes !== undefined ? (notes ? notes.trim() : null) : current.notes;
+    const finalIsActive = is_active !== undefined ? Boolean(is_active) : (current.is_active ?? true);
+
     const res = await query<SchoolItem>(
       `UPDATE public.schools 
-       SET name = COALESCE($1, name),
-           monthly_salary = COALESCE($2, monthly_salary),
-           paid_leaves_days = COALESCE($3, paid_leaves_days),
-           per_leave_cut = COALESCE($4, per_leave_cut),
-           joining_date = COALESCE($5, joining_date),
-           notes = COALESCE($6, notes),
-           is_active = COALESCE($7, is_active),
+       SET name = $1,
+           monthly_salary = $2,
+           paid_leaves_days = $3,
+           per_leave_cut = $4,
+           joining_date = $5,
+           end_date = $6,
+           notes = $7,
+           is_active = $8,
            updated_at = NOW()
-       WHERE id = $8
-       RETURNING id, name, monthly_salary, paid_leaves_days, per_leave_cut, TO_CHAR(joining_date, 'YYYY-MM-DD') as joining_date, notes, is_active, created_at`,
+       WHERE id = $9
+       RETURNING id, name, monthly_salary, paid_leaves_days, per_leave_cut, TO_CHAR(joining_date, 'YYYY-MM-DD') as joining_date, TO_CHAR(end_date, 'YYYY-MM-DD') as end_date, notes, is_active, created_at`,
       [
-        name ? name.trim() : null,
-        monthly_salary !== undefined ? Number(monthly_salary) : null,
-        paid_leaves_days !== undefined ? Number(paid_leaves_days) : null,
-        per_leave_cut !== undefined ? Number(per_leave_cut) : null,
-        joining_date || null,
-        notes !== undefined ? notes : null,
-        is_active !== undefined ? is_active : null,
+        finalName,
+        finalSalary,
+        finalPaidLeaves,
+        finalPerLeaveCut,
+        finalJoiningDate,
+        finalEndDate,
+        finalNotes,
+        finalIsActive,
         id,
       ]
     );
-
-    if (res.rows.length === 0) {
-      return NextResponse.json({ error: 'School not found' }, { status: 404 });
-    }
 
     const updated = res.rows[0];
     return NextResponse.json({
@@ -163,8 +179,8 @@ export async function PUT(req: NextRequest) {
 
 export async function DELETE(req: NextRequest) {
   const user = await getCurrentUser();
-  if (!user || user.role !== 'admin') {
-    return NextResponse.json({ error: 'Forbidden: Admin access required' }, { status: 403 });
+  if (!user || (user.role !== 'admin' && user.role !== 'devangi')) {
+    return NextResponse.json({ error: 'Forbidden: Admin or Devangi access required' }, { status: 403 });
   }
 
   const { searchParams } = new URL(req.url);

@@ -158,9 +158,30 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    // Live Available Balances: initial + received + classes + salary + resin - sent - kharcha - resin_expenses
-    const availableCash = Math.round((initialCash + cashReceived + classCash + salaryCash + resinCashReceived - cashSent - kharchaCash - resinCashExpense) * 100) / 100;
-    const availableOnline = Math.round((initialOnline + onlineReceived + classOnline + salaryOnline + resinOnlineReceived - onlineSent - kharchaOnline - resinOnlineExpense) * 100) / 100;
+    // 7. Cumulative Client Earnings for targetUser (Shrikesh)
+    let clientCash = 0;
+    let clientOnline = 0;
+    try {
+      const clientRes = await query<{
+        client_cash: string | number;
+        client_online: string | number;
+      }>(
+        `SELECT
+          COALESCE(SUM(CASE WHEN LOWER(payment_mode) = 'cash' THEN amount ELSE 0 END), 0) AS client_cash,
+          COALESCE(SUM(CASE WHEN LOWER(payment_mode) = 'online' THEN amount ELSE 0 END), 0) AS client_online
+         FROM public.client_earnings
+         WHERE LOWER(user_id) = $1`,
+        [targetUser]
+      );
+      clientCash = Number(clientRes.rows[0]?.client_cash || 0);
+      clientOnline = Number(clientRes.rows[0]?.client_online || 0);
+    } catch (e) {
+      console.warn('client_earnings query error:', e);
+    }
+
+    // Live Available Balances: initial + received + classes + salary + resin + client - sent - kharcha - resin_expenses
+    const availableCash = Math.round((initialCash + cashReceived + classCash + salaryCash + resinCashReceived + clientCash - cashSent - kharchaCash - resinCashExpense) * 100) / 100;
+    const availableOnline = Math.round((initialOnline + onlineReceived + classOnline + salaryOnline + resinOnlineReceived + clientOnline - onlineSent - kharchaOnline - resinOnlineExpense) * 100) / 100;
     const totalAvailable = Math.round((availableCash + availableOnline) * 100) / 100;
 
     return NextResponse.json({
@@ -176,6 +197,8 @@ export async function GET(req: NextRequest) {
         classes_online: classOnline,
         salary_cash: salaryCash,
         salary_online: salaryOnline,
+        client_cash_received: clientCash,
+        client_online_received: clientOnline,
         kharcha_cash: kharchaCash,
         kharcha_online: kharchaOnline,
         resin_cash_received: resinCashReceived,
@@ -326,13 +349,34 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // available = initial + (received + class_received + salary_received + resin_received) - sent - kharcha - resin_expenses
-    // => initial = available - (received + class_received + salary_received + resin_received) + sent + kharcha + resin_expenses
+    // Cumulative Client Earnings for targetUser
+    let clientCash = 0;
+    let clientOnline = 0;
+    try {
+      const clientRes = await query<{
+        client_cash: string | number;
+        client_online: string | number;
+      }>(
+        `SELECT
+          COALESCE(SUM(CASE WHEN LOWER(payment_mode) = 'cash' THEN amount ELSE 0 END), 0) AS client_cash,
+          COALESCE(SUM(CASE WHEN LOWER(payment_mode) = 'online' THEN amount ELSE 0 END), 0) AS client_online
+         FROM public.client_earnings
+         WHERE LOWER(user_id) = $1`,
+        [targetUser]
+      );
+      clientCash = Number(clientRes.rows[0]?.client_cash || 0);
+      clientOnline = Number(clientRes.rows[0]?.client_online || 0);
+    } catch (e) {
+      console.warn('client_earnings query error:', e);
+    }
+
+    // available = initial + (received + class_received + salary_received + resin_received + client_received) - sent - kharcha - resin_expenses
+    // => initial = available - (received + class_received + salary_received + resin_received + client_received) + sent + kharcha + resin_expenses
     const newInitialCash = desiredCash !== null 
-      ? desiredCash - (cashReceived + classCash + salaryCash + resinCashReceived) + cashSent + kharchaCash + resinCashExpense 
+      ? desiredCash - (cashReceived + classCash + salaryCash + resinCashReceived + clientCash) + cashSent + kharchaCash + resinCashExpense 
       : null;
     const newInitialOnline = desiredOnline !== null 
-      ? desiredOnline - (onlineReceived + classOnline + salaryOnline + resinOnlineReceived) + onlineSent + kharchaOnline + resinOnlineExpense 
+      ? desiredOnline - (onlineReceived + classOnline + salaryOnline + resinOnlineReceived + clientOnline) + onlineSent + kharchaOnline + resinOnlineExpense 
       : null;
 
     // Check existing
@@ -354,8 +398,8 @@ export async function POST(req: NextRequest) {
       [targetUser, finalInitialCash, finalInitialOnline]
     );
 
-    const updatedCash = Math.round((finalInitialCash + cashReceived + classCash + salaryCash + resinCashReceived - cashSent - kharchaCash - resinCashExpense) * 100) / 100;
-    const updatedOnline = Math.round((finalInitialOnline + onlineReceived + classOnline + salaryOnline + resinOnlineReceived - onlineSent - kharchaOnline - resinOnlineExpense) * 100) / 100;
+    const updatedCash = Math.round((finalInitialCash + cashReceived + classCash + salaryCash + resinCashReceived + clientCash - cashSent - kharchaCash - resinCashExpense) * 100) / 100;
+    const updatedOnline = Math.round((finalInitialOnline + onlineReceived + classOnline + salaryOnline + resinOnlineReceived + clientOnline - onlineSent - kharchaOnline - resinOnlineExpense) * 100) / 100;
 
     return NextResponse.json({
       success: true,
@@ -374,6 +418,8 @@ export async function POST(req: NextRequest) {
         classes_online: classOnline,
         salary_cash: salaryCash,
         salary_online: salaryOnline,
+        client_cash_received: clientCash,
+        client_online_received: clientOnline,
         kharcha_cash: kharchaCash,
         kharcha_online: kharchaOnline,
         resin_cash_received: resinCashReceived,

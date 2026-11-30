@@ -34,13 +34,14 @@ export default function SchoolPage() {
   const [statuses, setStatuses] = useState<SchoolDailyStatus[]>([]);
   const [salaryRefreshKey, setSalaryRefreshKey] = useState(0);
 
-  // Admin School Modal (Add / Edit)
+  // Admin / Devangi School Modal (Add / Edit)
   const [showSchoolModal, setShowSchoolModal] = useState(false);
   const [editingSchoolId, setEditingSchoolId] = useState<string | null>(null);
   const [schoolName, setSchoolName] = useState('');
   const [schoolSalary, setSchoolSalary] = useState('');
   const [perLeaveCut, setPerLeaveCut] = useState('');
   const [schoolJoiningDate, setSchoolJoiningDate] = useState('');
+  const [schoolEndDate, setSchoolEndDate] = useState('');
   const [schoolNotes, setSchoolNotes] = useState('');
   const [savingSchool, setSavingSchool] = useState(false);
 
@@ -145,6 +146,7 @@ export default function SchoolPage() {
     setSchoolSalary('');
     setPerLeaveCut('');
     setSchoolJoiningDate('');
+    setSchoolEndDate('');
     setSchoolNotes('');
     setShowSchoolModal(true);
   };
@@ -156,6 +158,7 @@ export default function SchoolPage() {
     setSchoolSalary(s.monthly_salary ? String(s.monthly_salary) : '');
     setPerLeaveCut(s.per_leave_cut !== undefined ? String(s.per_leave_cut) : '');
     setSchoolJoiningDate(s.joining_date || '');
+    setSchoolEndDate(s.end_date || '');
     setSchoolNotes(s.notes || '');
     setShowSchoolModal(true);
   };
@@ -176,6 +179,7 @@ export default function SchoolPage() {
         paid_leaves_days: 0,
         per_leave_cut: Number(perLeaveCut || 0),
         joining_date: schoolJoiningDate || null,
+        end_date: schoolEndDate || null,
         notes: schoolNotes || null,
       };
 
@@ -285,7 +289,7 @@ export default function SchoolPage() {
           </div>
         </div>
 
-        {role === 'admin' && (
+        {(role === 'admin' || role === 'devangi') && (
           <button
             onClick={handleOpenAddSchool}
             className="flex items-center gap-1.5 px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold shadow-sm transition-all"
@@ -337,7 +341,7 @@ export default function SchoolPage() {
                     <span className="text-xs text-slate-400 uppercase font-bold tracking-wider">
                       Salary & Leave Policy
                     </span>
-                    {role === 'admin' && (
+                    {(role === 'admin' || role === 'devangi') && (
                       <button
                         onClick={() => handleOpenEditSchool(selectedSchool)}
                         className="p-1 rounded-lg text-slate-400 hover:text-emerald-700 hover:bg-emerald-50 transition-colors"
@@ -370,11 +374,14 @@ export default function SchoolPage() {
                         </span>
                       </div>
                     </div>
-                    {selectedSchool.joining_date && (
-                      <span className="text-[11px] text-slate-400 pt-1 block">
-                        Joined: {selectedSchool.joining_date}
-                      </span>
-                    )}
+                    <div className="pt-1 text-[11px] text-slate-500 space-y-0.5">
+                      {selectedSchool.joining_date && (
+                        <div>Joined: <strong>{selectedSchool.joining_date}</strong></div>
+                      )}
+                      {selectedSchool.end_date && (
+                        <div>End Date: <strong className="text-rose-600">{selectedSchool.end_date}</strong></div>
+                      )}
+                    </div>
                   </div>
                 </div>
               </div>
@@ -389,7 +396,7 @@ export default function SchoolPage() {
                     </span>
                   </div>
 
-                  {role === 'admin' && (
+                  {(role === 'admin' || role === 'devangi') && (
                     <button
                       onClick={() => setShowDocModal(true)}
                       className="flex items-center gap-1 text-xs font-bold text-indigo-600 hover:text-indigo-800"
@@ -419,7 +426,7 @@ export default function SchoolPage() {
                         </a>
                         <span className="text-[10px] text-slate-400">({doc.document_type})</span>
 
-                        {role === 'admin' && (
+                        {(role === 'admin' || role === 'devangi') && (
                           <button
                             onClick={() => handleDeleteDocument(doc.id)}
                             className="text-slate-400 hover:text-rose-600 ml-1"
@@ -539,16 +546,29 @@ export default function SchoolPage() {
                 </div>
                 <div className="col-span-2 sm:col-span-1">
                   <label className="block text-xs font-semibold uppercase text-slate-500 mb-1">
-                    Notes
+                    School End Date
                   </label>
                   <input
-                    type="text"
-                    placeholder="Designation, grades, etc."
-                    value={schoolNotes}
-                    onChange={e => setSchoolNotes(e.target.value)}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                    type="date"
+                    value={schoolEndDate}
+                    onChange={e => setSchoolEndDate(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500"
                   />
+                  <p className="text-[10px] text-slate-400 mt-0.5">Required for Experience Letter</p>
                 </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold uppercase text-slate-500 mb-1">
+                  Notes
+                </label>
+                <input
+                  type="text"
+                  placeholder="Designation, grades, etc."
+                  value={schoolNotes}
+                  onChange={e => setSchoolNotes(e.target.value)}
+                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                />
               </div>
 
               <div className="flex justify-end gap-2 pt-2">
@@ -610,11 +630,17 @@ export default function SchoolPage() {
                   className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500"
                 >
                   <option value="Offer Letter">Offer Letter</option>
+                  <option value="Experience Letter">Experience Letter</option>
                   <option value="Joining Letter">Joining Letter</option>
                   <option value="ID Card / Document">ID Card / Document</option>
                   <option value="Salary Slip / Agreement">Salary Slip / Agreement</option>
                   <option value="Other School Document">Other School Document</option>
                 </select>
+                {docType === 'Experience Letter' && !selectedSchool?.end_date && (
+                  <p className="text-[11px] text-amber-600 mt-1 flex items-center gap-1 font-medium">
+                    ⚠️ Please edit the school and set an End Date before uploading an Experience Letter.
+                  </p>
+                )}
               </div>
 
               <div>
