@@ -10,27 +10,52 @@ async function calculateMonthNetSalary(
   month: string,
   baseSalary: number,
   paidLeavesDays: number,
-  perLeaveCut: number
-): Promise<{ leavesTaken: number; unpaidLeaves: number; leaveDeduction: number; netSalary: number }> {
+  perLeaveCut: number,
+  joiningDate: string | null = null,
+  endDate: string | null = null
+): Promise<{ leavesTaken: number; unpaidLeaves: number; leaveDeduction: number; netSalary: number; isEndedMonth: boolean }> {
+  const endMonth = endDate ? endDate.slice(0, 7) : null;
+  const joiningMonth = joiningDate ? joiningDate.slice(0, 7) : null;
+
+  // Do not count salary ahead of end_date or before joining_date
+  if ((endMonth && month > endMonth) || (joiningMonth && month < joiningMonth)) {
+    return {
+      leavesTaken: 0,
+      unpaidLeaves: 0,
+      leaveDeduction: 0,
+      netSalary: 0,
+      isEndedMonth: Boolean(endMonth && month > endMonth),
+    };
+  }
+
   let leavesTaken = 0;
   let halfDays = 0;
 
   if (type === 'school' && targetId) {
     const statusRes = await query<{ status: string }>(
       `SELECT status FROM public.school_daily_status 
-       WHERE school_id = $1 AND TO_CHAR(status_date, 'YYYY-MM') = $2`,
-      [targetId, month]
+       WHERE school_id = $1 AND TO_CHAR(status_date, 'YYYY-MM') = $2
+         AND ($3::date IS NULL OR status_date <= $3::date)`,
+      [targetId, month, endDate]
     );
     statusRes.rows.forEach(r => {
       if (r.status === 'leave_taken') leavesTaken++;
       else if (r.status === 'half_day') halfDays++;
     });
   } else if (type === 'office') {
-    const statusRes = await query<{ status: string }>(
-      `SELECT status FROM public.office_daily_status 
-       WHERE TO_CHAR(status_date, 'YYYY-MM') = $1`,
-      [month]
-    );
+    const statusRes = targetId
+      ? await query<{ status: string }>(
+          `SELECT status FROM public.office_daily_status 
+           WHERE office_id = $1 AND TO_CHAR(status_date, 'YYYY-MM') = $2
+             AND ($3::date IS NULL OR status_date <= $3::date)`,
+          [targetId, month, endDate]
+        )
+      : await query<{ status: string }>(
+          `SELECT status FROM public.office_daily_status 
+           WHERE TO_CHAR(status_date, 'YYYY-MM') = $1
+             AND ($2::date IS NULL OR status_date <= $2::date)`,
+          [month, endDate]
+        );
     statusRes.rows.forEach(r => {
       if (r.status === 'leave_taken') leavesTaken++;
       else if (r.status === 'half_day') halfDays++;
@@ -44,7 +69,7 @@ async function calculateMonthNetSalary(
   const leaveDeduction = Math.round(unpaidLeaves * cutRate);
   const netSalary = Math.max(0, baseSalary - leaveDeduction);
 
-  return { leavesTaken: effectiveLeaves, unpaidLeaves, leaveDeduction, netSalary };
+  return { leavesTaken: effectiveLeaves, unpaidLeaves, leaveDeduction, netSalary, isEndedMonth: false };
 }
 
 export async function GET(req: NextRequest) {
@@ -57,6 +82,7 @@ export async function GET(req: NextRequest) {
   const type = (searchParams.get('type') || 'school') as 'school' | 'office';
   const month = searchParams.get('month'); // YYYY-MM
   const schoolId = searchParams.get('school_id');
+  const officeId = searchParams.get('office_id');
 
   if (!month) {
     return NextResponse.json({ error: 'Month parameter (YYYY-MM) is required' }, { status: 400 });
@@ -73,23 +99,48 @@ export async function GET(req: NextRequest) {
   const targetUser = type === 'school' ? 'devangi' : 'shrikesh';
 
   try {
-    // 1. Fetch organization salary policy
+    // 1. Fetch organization salary policy & dates
     let baseSalary = 0;
     let paidLeavesDays = 0;
     let perLeaveCut = 0;
     let resolvedSchoolId: string | null = null;
+    let resolvedOfficeId: string | null = null;
     let sourceName = '';
+    let joiningDate: string | null = null;
+    let endDate: string | null = null;
 
     if (type === 'school') {
       let schoolRes;
       if (schoolId) {
-        schoolRes = await query<{ id: string; name: string; monthly_salary: number; paid_leaves_days: number; per_leave_cut: number }>(
-          `SELECT id, name, monthly_salary, paid_leaves_days, per_leave_cut FROM public.schools WHERE id = $1`,
+        schoolRes = await query<{
+          id: string;
+          name: string;
+          monthly_salary: number;
+          paid_leaves_days: number;
+          per_leave_cut: number;
+          joining_date: string | null;
+          end_date: string | null;
+        }>(
+          `SELECT id, name, monthly_salary, paid_leaves_days, per_leave_cut,
+                  TO_CHAR(joining_date, 'YYYY-MM-DD') as joining_date,
+                  TO_CHAR(end_date, 'YYYY-MM-DD') as end_date
+           FROM public.schools WHERE id = $1`,
           [schoolId]
         );
       } else {
-        schoolRes = await query<{ id: string; name: string; monthly_salary: number; paid_leaves_days: number; per_leave_cut: number }>(
-          `SELECT id, name, monthly_salary, paid_leaves_days, per_leave_cut FROM public.schools ORDER BY created_at ASC LIMIT 1`
+        schoolRes = await query<{
+          id: string;
+          name: string;
+          monthly_salary: number;
+          paid_leaves_days: number;
+          per_leave_cut: number;
+          joining_date: string | null;
+          end_date: string | null;
+        }>(
+          `SELECT id, name, monthly_salary, paid_leaves_days, per_leave_cut,
+                  TO_CHAR(joining_date, 'YYYY-MM-DD') as joining_date,
+                  TO_CHAR(end_date, 'YYYY-MM-DD') as end_date
+           FROM public.schools ORDER BY created_at ASC LIMIT 1`
         );
       }
 
@@ -99,36 +150,79 @@ export async function GET(req: NextRequest) {
         baseSalary = Number(schoolRes.rows[0].monthly_salary || 0);
         paidLeavesDays = 0; // School has no paid leaves
         perLeaveCut = Number(schoolRes.rows[0].per_leave_cut || 0);
+        joiningDate = schoolRes.rows[0].joining_date || null;
+        endDate = schoolRes.rows[0].end_date || null;
       }
     } else {
-      const officeRes = await query<{ id: string; company_name: string; monthly_salary: number; paid_leaves_days: number; per_leave_cut: number }>(
-        `SELECT id, company_name, monthly_salary, paid_leaves_days, per_leave_cut FROM public.office LIMIT 1`
-      );
+      let officeRes;
+      if (officeId) {
+        officeRes = await query<{
+          id: string;
+          company_name: string;
+          monthly_salary: number;
+          paid_leaves_days: number;
+          per_leave_cut: number;
+          joining_date: string | null;
+          end_date: string | null;
+        }>(
+          `SELECT id, company_name, monthly_salary, paid_leaves_days, per_leave_cut,
+                  TO_CHAR(joining_date, 'YYYY-MM-DD') as joining_date,
+                  TO_CHAR(end_date, 'YYYY-MM-DD') as end_date
+           FROM public.office WHERE id = $1`,
+          [officeId]
+        );
+      } else {
+        officeRes = await query<{
+          id: string;
+          company_name: string;
+          monthly_salary: number;
+          paid_leaves_days: number;
+          per_leave_cut: number;
+          joining_date: string | null;
+          end_date: string | null;
+        }>(
+          `SELECT id, company_name, monthly_salary, paid_leaves_days, per_leave_cut,
+                  TO_CHAR(joining_date, 'YYYY-MM-DD') as joining_date,
+                  TO_CHAR(end_date, 'YYYY-MM-DD') as end_date
+           FROM public.office ORDER BY created_at ASC LIMIT 1`
+        );
+      }
       if (officeRes.rows.length > 0) {
+        resolvedOfficeId = officeRes.rows[0].id;
         sourceName = officeRes.rows[0].company_name;
         baseSalary = Number(officeRes.rows[0].monthly_salary || 0);
         paidLeavesDays = Number(officeRes.rows[0].paid_leaves_days || 0);
         perLeaveCut = Number(officeRes.rows[0].per_leave_cut || 0);
+        joiningDate = officeRes.rows[0].joining_date || null;
+        endDate = officeRes.rows[0].end_date || null;
       }
     }
+
+    const resolvedTargetId = type === 'school' ? resolvedSchoolId : resolvedOfficeId;
 
     // 2. Calculate current month's attendance & net salary
     const currentMonthCalc = await calculateMonthNetSalary(
       type,
-      resolvedSchoolId,
+      resolvedTargetId,
       month,
       baseSalary,
       paidLeavesDays,
-      perLeaveCut
+      perLeaveCut,
+      joiningDate,
+      endDate
     );
+
+    const endMonth = endDate ? endDate.slice(0, 7) : null;
+    const isEndedMonth = Boolean(endMonth && month > endMonth);
+    const effectiveBaseSalary = isEndedMonth ? 0 : baseSalary;
 
     // 3. Calculate previous months carry-forward balance
     // Find all active prior months (with recorded attendance or salary payments)
     let priorMonthsSql = '';
-    const priorParams: any[] = [month];
+    let priorParams: any[] = [];
 
     if (type === 'school' && resolvedSchoolId) {
-      priorParams.push(resolvedSchoolId);
+      priorParams = [month, resolvedSchoolId];
       priorMonthsSql = `
         SELECT DISTINCT TO_CHAR(status_date, 'YYYY-MM') as month_str
         FROM public.school_daily_status
@@ -139,7 +233,22 @@ export async function GET(req: NextRequest) {
         WHERE type = 'school' AND school_id = $2 AND month < $1
         ORDER BY month_str ASC
       `;
+    } else if (type === 'office' && resolvedOfficeId) {
+      priorParams = [month, resolvedOfficeId, sourceName];
+      priorMonthsSql = `
+        SELECT DISTINCT TO_CHAR(status_date, 'YYYY-MM') as month_str
+        FROM public.office_daily_status
+        WHERE office_id = $2 AND TO_CHAR(status_date, 'YYYY-MM') < $1
+        UNION
+        SELECT DISTINCT month as month_str
+        FROM public.salary_payments
+        WHERE type = 'office'
+          AND (office_id = $2 OR (office_id IS NULL AND LOWER(source_name) = LOWER($3)))
+          AND month < $1
+        ORDER BY month_str ASC
+      `;
     } else {
+      priorParams = [month];
       priorMonthsSql = `
         SELECT DISTINCT TO_CHAR(status_date, 'YYYY-MM') as month_str
         FROM public.office_daily_status
@@ -157,15 +266,32 @@ export async function GET(req: NextRequest) {
     let carriedBalance = 0;
     for (const row of priorMonthsRes.rows) {
       const pMonth = row.month_str;
-      // Net salary for that prior month
-      const pCalc = await calculateMonthNetSalary(type, resolvedSchoolId, pMonth, baseSalary, paidLeavesDays, perLeaveCut);
+      // Net salary for that prior month (respects joiningDate & endDate)
+      const pCalc = await calculateMonthNetSalary(
+        type,
+        resolvedTargetId,
+        pMonth,
+        baseSalary,
+        paidLeavesDays,
+        perLeaveCut,
+        joiningDate,
+        endDate
+      );
       const pTotalReceivable = pCalc.netSalary + carriedBalance;
 
       // Payments received for that prior month
-      const pPaySql = type === 'school' && resolvedSchoolId
-        ? `SELECT COALESCE(SUM(amount), 0) as total FROM public.salary_payments WHERE type = 'school' AND school_id = $1 AND month = $2`
-        : `SELECT COALESCE(SUM(amount), 0) as total FROM public.salary_payments WHERE type = 'office' AND month = $1`;
-      const pPayParams = type === 'school' && resolvedSchoolId ? [resolvedSchoolId, pMonth] : [pMonth];
+      let pPaySql = '';
+      let pPayParams: any[] = [];
+      if (type === 'school' && resolvedSchoolId) {
+        pPaySql = `SELECT COALESCE(SUM(amount), 0) as total FROM public.salary_payments WHERE type = 'school' AND school_id = $1 AND month = $2`;
+        pPayParams = [resolvedSchoolId, pMonth];
+      } else if (type === 'office' && resolvedOfficeId) {
+        pPaySql = `SELECT COALESCE(SUM(amount), 0) as total FROM public.salary_payments WHERE type = 'office' AND (office_id = $1 OR (office_id IS NULL AND LOWER(source_name) = LOWER($2))) AND month = $3`;
+        pPayParams = [resolvedOfficeId, sourceName, pMonth];
+      } else {
+        pPaySql = `SELECT COALESCE(SUM(amount), 0) as total FROM public.salary_payments WHERE type = 'office' AND month = $1`;
+        pPayParams = [pMonth];
+      }
 
       const pPayRes = await query<{ total: string | number }>(pPaySql, pPayParams);
       const pReceived = Number(pPayRes.rows[0]?.total || 0);
@@ -188,6 +314,10 @@ export async function GET(req: NextRequest) {
     if (type === 'school' && resolvedSchoolId) {
       payQueryParams.push(resolvedSchoolId);
       payQuery += ` AND school_id = $${payQueryParams.length}`;
+    } else if (type === 'office' && resolvedOfficeId) {
+      payQueryParams.push(resolvedOfficeId);
+      payQueryParams.push(sourceName);
+      payQuery += ` AND (office_id = $${payQueryParams.length - 1} OR (office_id IS NULL AND LOWER(source_name) = LOWER($${payQueryParams.length})))`;
     }
 
     payQuery += ' ORDER BY payment_date ASC, created_at ASC';
@@ -200,9 +330,12 @@ export async function GET(req: NextRequest) {
       summary: {
         month,
         source_name: sourceName,
-        base_salary: baseSalary,
+        joining_date: joiningDate,
+        end_date: endDate,
+        is_ended_month: isEndedMonth,
+        base_salary: effectiveBaseSalary,
         leaves_taken: currentMonthCalc.leavesTaken,
-        paid_leaves_days: paidLeavesDays,
+        paid_leaves_days: isEndedMonth ? 0 : paidLeavesDays,
         unpaid_leaves: currentMonthCalc.unpaidLeaves,
         leave_deduction: currentMonthCalc.leaveDeduction,
         net_estimated_salary: currentMonthCalc.netSalary,
@@ -254,7 +387,9 @@ export async function POST(req: NextRequest) {
       const s = await query<{ name: string }>(`SELECT name FROM public.schools WHERE id = $1`, [school_id]);
       if (s.rows.length > 0) sourceName = s.rows[0].name;
     } else if (type === 'office') {
-      const o = await query<{ company_name: string }>(`SELECT company_name FROM public.office LIMIT 1`);
+      const o = office_id
+        ? await query<{ company_name: string }>(`SELECT company_name FROM public.office WHERE id = $1`, [office_id])
+        : await query<{ company_name: string }>(`SELECT company_name FROM public.office ORDER BY created_at ASC LIMIT 1`);
       if (o.rows.length > 0) sourceName = o.rows[0].company_name;
     }
 

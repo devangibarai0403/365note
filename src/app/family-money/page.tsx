@@ -64,6 +64,18 @@ export default function FamilyMoneyPage() {
   const [forUser, setForUser] = useState(role === 'shrikesh' ? 'shrikesh' : 'devangi');
   const [submitting, setSubmitting] = useState(false);
 
+  // Edit Transaction Modal state
+  const [editingTx, setEditingTx] = useState<FamilyMoneyTransaction | null>(null);
+  const [editType, setEditType] = useState<'received' | 'sent'>('received');
+  const [editMode, setEditMode] = useState<PaymentMode>('Online');
+  const [editSelectedPerson, setEditSelectedPerson] = useState('');
+  const [editOtherPersonName, setEditOtherPersonName] = useState('');
+  const [editAmount, setEditAmount] = useState('');
+  const [editReason, setEditReason] = useState('');
+  const [editDate, setEditDate] = useState('');
+  const [editForUser, setEditForUser] = useState<'devangi' | 'shrikesh'>('devangi');
+  const [savingEdit, setSavingEdit] = useState(false);
+
   // Set default person on user switch
   useEffect(() => {
     if (role === 'devangi') {
@@ -118,15 +130,19 @@ export default function FamilyMoneyPage() {
   }, [fetchTransactions, fetchBalance]);
 
   // Family dropdown options strictly adhering to Req 5 and Req 6
-  const getFamilyOptions = () => {
-    const effectiveRole = role === 'admin' ? forUser : role;
-    if (effectiveRole === 'devangi') {
+  const getFamilyOptionsFor = (targetRole?: string | null) => {
+    if (targetRole === 'devangi') {
       return ['Papa', 'Chetna', 'Dhaval', 'Mummy', 'Others'];
     }
-    if (effectiveRole === 'shrikesh') {
+    if (targetRole === 'shrikesh') {
       return ['Amma', 'Shrivas', 'Shriraj', 'Others'];
     }
     return ['Papa', 'Amma', 'Chetna', 'Dhaval', 'Mummy', 'Shrivas', 'Shriraj', 'Others'];
+  };
+
+  const getFamilyOptions = () => {
+    const effectiveRole = role === 'admin' ? forUser : role;
+    return getFamilyOptionsFor(effectiveRole);
   };
 
   // Handle Add Transaction
@@ -176,6 +192,73 @@ export default function FamilyMoneyPage() {
       toast('Failed to save transaction', 'error');
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  // Handle Open Edit Transaction Modal
+  const handleOpenEditTransaction = (item: FamilyMoneyTransaction) => {
+    const txOwner = item.user_id?.toLowerCase() === 'shrikesh' ? 'shrikesh' : 'devangi';
+    const opts = getFamilyOptionsFor(role === 'admin' ? txOwner : role).filter(o => o !== 'Others');
+    setEditingTx(item);
+    setEditForUser(txOwner);
+    setEditType(item.transaction_type);
+    setEditMode(item.payment_mode === 'Cash' ? 'Cash' : 'Online');
+    if (opts.includes(item.person_name)) {
+      setEditSelectedPerson(item.person_name);
+      setEditOtherPersonName('');
+    } else {
+      setEditSelectedPerson('Others');
+      setEditOtherPersonName(item.person_name);
+    }
+    setEditAmount(String(item.amount));
+    setEditReason(item.reason || '');
+    setEditDate(item.transaction_date);
+  };
+
+  // Handle Save Edited Transaction
+  const handleSaveEditTransaction = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingTx) return;
+    const finalPerson = editSelectedPerson === 'Others' ? editOtherPersonName.trim() : editSelectedPerson;
+    if (!finalPerson) {
+      toast('Please specify family member', 'error');
+      return;
+    }
+    if (!editAmount || isNaN(Number(editAmount)) || Number(editAmount) <= 0) {
+      toast('Please enter a valid amount', 'error');
+      return;
+    }
+
+    setSavingEdit(true);
+    try {
+      const res = await fetch('/api/family-money', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: editingTx.id,
+          transaction_date: editDate,
+          transaction_type: editType,
+          person_name: finalPerson,
+          amount: Number(editAmount),
+          payment_mode: editMode,
+          reason: editReason.trim() || null,
+          for_user: role === 'admin' ? editForUser : undefined,
+        }),
+      });
+
+      if (res.ok) {
+        toast('Transaction updated and balance adjusted!', 'success');
+        setEditingTx(null);
+        fetchTransactions();
+        fetchBalance();
+      } else {
+        const err = await res.json();
+        toast(err.error || 'Failed to update transaction', 'error');
+      }
+    } catch {
+      toast('Failed to update transaction', 'error');
+    } finally {
+      setSavingEdit(false);
     }
   };
 
@@ -716,14 +799,23 @@ export default function FamilyMoneyPage() {
                         {item.transaction_type === 'received' ? '+' : '-'}₹
                         {Number(item.amount).toLocaleString('en-IN')}
                       </td>
-                      <td className="py-3 px-3 text-right">
-                        <button
-                          onClick={() => handleDeleteTransaction(item.id)}
-                          className="p-1 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors"
-                          title="Delete Transaction"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                      <td className="py-3 px-3 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center justify-end gap-1">
+                          <button
+                            onClick={() => handleOpenEditTransaction(item)}
+                            className="p-1.5 rounded-lg text-slate-400 hover:text-pink-600 hover:bg-pink-50 transition-colors"
+                            title="Edit Transaction"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            onClick={() => handleDeleteTransaction(item.id)}
+                            className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors"
+                            title="Delete Transaction"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -733,6 +825,216 @@ export default function FamilyMoneyPage() {
           )}
         </div>
       </div>
+
+      {/* Edit Transaction Modal */}
+      {editingTx && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm animate-in fade-in">
+          <div className="bg-white rounded-3xl p-6 shadow-2xl max-w-md w-full border border-slate-100 space-y-4">
+            <div className="flex items-start justify-between border-b border-slate-100 pb-3">
+              <div>
+                <span className="text-[10px] uppercase font-bold text-pink-600">Edit Family Entry</span>
+                <h3 className="text-lg font-bold text-slate-800">Update Transaction</h3>
+                <p className="text-xs text-slate-400">Changes update your live available balance immediately.</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingTx(null)}
+                className="p-1.5 rounded-xl text-slate-400 hover:text-slate-600 hover:bg-slate-100"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveEditTransaction} className="space-y-4">
+              {role === 'admin' && (
+                <div>
+                  <label className="block text-xs font-semibold uppercase text-slate-500 mb-1">
+                    Assign To Profile *
+                  </label>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setEditForUser('devangi')}
+                      className={`py-2 px-3 rounded-xl text-xs font-bold border transition-all ${
+                        editForUser === 'devangi'
+                          ? 'bg-rose-50 border-rose-500 text-rose-700'
+                          : 'border-slate-200 text-slate-600'
+                      }`}
+                    >
+                      Devangi
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEditForUser('shrikesh')}
+                      className={`py-2 px-3 rounded-xl text-xs font-bold border transition-all ${
+                        editForUser === 'shrikesh'
+                          ? 'bg-sky-50 border-sky-500 text-sky-700'
+                          : 'border-slate-200 text-slate-600'
+                      }`}
+                    >
+                      Shrikesh
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <div className="grid grid-cols-2 gap-2 p-1 bg-slate-100 rounded-xl">
+                <button
+                  type="button"
+                  onClick={() => setEditType('received')}
+                  className={`py-2 px-3 rounded-lg text-xs font-bold transition-all ${
+                    editType === 'received'
+                      ? 'bg-emerald-600 text-white shadow-sm'
+                      : 'text-slate-600 hover:text-slate-800'
+                  }`}
+                >
+                  📥 Received
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEditType('sent')}
+                  className={`py-2 px-3 rounded-lg text-xs font-bold transition-all ${
+                    editType === 'sent'
+                      ? 'bg-rose-600 text-white shadow-sm'
+                      : 'text-slate-600 hover:text-slate-800'
+                  }`}
+                >
+                  📤 Sent
+                </button>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold uppercase text-slate-500 mb-1">
+                  Payment Mode *
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setEditMode('Online')}
+                    className={`py-2 px-3 rounded-xl text-xs font-bold border flex items-center justify-center gap-1.5 transition-all ${
+                      editMode === 'Online'
+                        ? 'bg-sky-50 border-sky-500 text-sky-700 shadow-sm'
+                        : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                    }`}
+                  >
+                    <Smartphone className="w-3.5 h-3.5" />
+                    <span>Online Transfer</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEditMode('Cash')}
+                    className={`py-2 px-3 rounded-xl text-xs font-bold border flex items-center justify-center gap-1.5 transition-all ${
+                      editMode === 'Cash'
+                        ? 'bg-amber-50 border-amber-500 text-amber-700 shadow-sm'
+                        : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                    }`}
+                  >
+                    <Banknote className="w-3.5 h-3.5" />
+                    <span>Cash</span>
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold uppercase text-slate-500 mb-1">
+                  Family Member *
+                </label>
+                <select
+                  value={editSelectedPerson}
+                  onChange={e => setEditSelectedPerson(e.target.value)}
+                  required
+                  className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-pink-500"
+                >
+                  {getFamilyOptionsFor(role === 'admin' ? editForUser : role).map(opt => (
+                    <option key={opt} value={opt}>
+                      {opt}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {editSelectedPerson === 'Others' && (
+                <div>
+                  <label className="block text-xs font-semibold uppercase text-slate-500 mb-1">
+                    Name of Person *
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="e.g. Uncle, Mama, Relative"
+                    value={editOtherPersonName}
+                    onChange={e => setEditOtherPersonName(e.target.value)}
+                    required
+                    className="w-full px-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-pink-500"
+                  />
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-semibold uppercase text-slate-500 mb-1">
+                  Amount (₹) *
+                </label>
+                <div className="relative">
+                  <span className="absolute left-3.5 top-1/2 -translate-y-1/2 font-bold text-slate-400">
+                    ₹
+                  </span>
+                  <input
+                    type="number"
+                    step="any"
+                    min="1"
+                    value={editAmount}
+                    onChange={e => setEditAmount(e.target.value)}
+                    required
+                    className="w-full pl-8 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-lg font-black text-slate-800 focus:outline-none focus:ring-2 focus:ring-pink-500"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold uppercase text-slate-500 mb-1">
+                  Reason / Note (Optional)
+                </label>
+                <input
+                  type="text"
+                  value={editReason}
+                  onChange={e => setEditReason(e.target.value)}
+                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-700 focus:outline-none focus:ring-2 focus:ring-pink-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold uppercase text-slate-500 mb-1">
+                  Date
+                </label>
+                <input
+                  type="date"
+                  value={editDate}
+                  onChange={e => setEditDate(e.target.value)}
+                  required
+                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-pink-500"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingTx(null)}
+                  className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingEdit}
+                  className="px-5 py-2 rounded-xl text-xs font-bold bg-pink-600 hover:bg-pink-700 text-white shadow-md shadow-pink-100 flex items-center gap-1.5 disabled:opacity-50"
+                >
+                  {savingEdit && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  <span>Save Changes</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

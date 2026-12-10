@@ -98,8 +98,10 @@ export default function OfficePage() {
         const data = await res.json();
         const list: OfficeItem[] = data.offices || (data.office ? [data.office] : []);
         setOffices(list);
-        if (list.length > 0 && !selectedOfficeId) {
+        if (list.length > 0 && (!selectedOfficeId || !list.some(o => o.id === selectedOfficeId))) {
           setSelectedOfficeId(list[0].id);
+        } else if (list.length === 0) {
+          setSelectedOfficeId('');
         }
       }
     } catch (e) {
@@ -112,7 +114,11 @@ export default function OfficePage() {
     try {
       setLoading(true);
       const monthStr = format(currentMonth, 'yyyy-MM');
-      const res = await fetch(`/api/office/status?month=${monthStr}`);
+      let url = `/api/office/status?month=${monthStr}`;
+      if (selectedOfficeId) {
+        url += `&office_id=${selectedOfficeId}`;
+      }
+      const res = await fetch(url);
       if (res.ok) {
         const data = await res.json();
         setStatuses(data.statuses || []);
@@ -122,7 +128,7 @@ export default function OfficePage() {
     } finally {
       setLoading(false);
     }
-  }, [currentMonth]);
+  }, [currentMonth, selectedOfficeId]);
 
   // 3. Fetch Client Earnings
   const fetchEarnings = useCallback(async () => {
@@ -174,6 +180,7 @@ export default function OfficePage() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          office_id: selectedOffice?.id,
           status_date: date,
           status,
           note,
@@ -271,6 +278,33 @@ export default function OfficePage() {
       toast('Failed to save office', 'error');
     } finally {
       setSavingOffice(false);
+    }
+  };
+
+  // Delete Office
+  const handleDeleteOffice = async (office: OfficeItem) => {
+    if (
+      !confirm(
+        `Are you sure you want to delete "${office.company_name}"? This will remove the office, its attendance records, and attached documents.`
+      )
+    ) {
+      return;
+    }
+    try {
+      const res = await fetch(`/api/office?id=${office.id}`, { method: 'DELETE' });
+      if (res.ok) {
+        toast(`Office "${office.company_name}" deleted`, 'info');
+        const remaining = offices.filter(o => o.id !== office.id);
+        setSelectedOfficeId(remaining.length > 0 ? remaining[0].id : '');
+        await fetchOffices();
+        await fetchAttendance();
+        setSalaryRefreshKey(k => k + 1);
+      } else {
+        const err = await res.json();
+        toast(err.error || 'Failed to delete office', 'error');
+      }
+    } catch {
+      toast('Failed to delete office', 'error');
     }
   };
 
@@ -520,19 +554,33 @@ export default function OfficePage() {
           {offices.length > 1 && (
             <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 pb-3">
               <span className="text-xs font-bold uppercase text-slate-400 mr-2">Select Office:</span>
-              {offices.map(o => (
-                <button
-                  key={o.id}
-                  onClick={() => setSelectedOfficeId(o.id)}
-                  className={`px-4 py-2 rounded-2xl text-xs font-bold transition-all ${
-                    selectedOffice?.id === o.id
-                      ? 'bg-sky-600 text-white shadow-md shadow-sky-100'
-                      : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
-                  }`}
-                >
-                  {o.company_name}
-                </button>
-              ))}
+              {offices.map(o => {
+                const isLeft = Boolean(o.end_date && o.end_date <= new Date().toISOString().split('T')[0]);
+                return (
+                  <button
+                    key={o.id}
+                    onClick={() => setSelectedOfficeId(o.id)}
+                    className={`px-4 py-2 rounded-2xl text-xs font-bold transition-all flex items-center gap-1.5 ${
+                      selectedOffice?.id === o.id
+                        ? 'bg-sky-600 text-white shadow-md shadow-sky-100'
+                        : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
+                    }`}
+                  >
+                    <span>{o.company_name}</span>
+                    {isLeft && (
+                      <span
+                        className={`text-[9px] px-1.5 py-0.5 rounded-full uppercase font-black ${
+                          selectedOffice?.id === o.id
+                            ? 'bg-white/20 text-white'
+                            : 'bg-rose-100 text-rose-700'
+                        }`}
+                      >
+                        Ended
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
             </div>
           )}
 
@@ -546,18 +594,34 @@ export default function OfficePage() {
                     <span className="text-xs uppercase font-extrabold tracking-wider text-slate-400">
                       Workplace Profile
                     </span>
-                    <button
-                      onClick={() => handleOpenEditOffice(selectedOffice)}
-                      className="text-sky-600 hover:text-sky-800 p-1.5 rounded-lg hover:bg-sky-50 transition-colors flex items-center gap-1 text-xs font-bold"
-                      title="Edit Workplace, End Date & Salary Policy"
-                    >
-                      <Edit2 className="w-3.5 h-3.5" />
-                      <span>Edit</span>
-                    </button>
+                    <div className="flex items-center gap-1">
+                      <button
+                        onClick={() => handleOpenEditOffice(selectedOffice)}
+                        className="text-sky-600 hover:text-sky-800 p-1.5 rounded-lg hover:bg-sky-50 transition-colors flex items-center gap-1 text-xs font-bold"
+                        title="Edit Workplace, End Date & Salary Policy"
+                      >
+                        <Edit2 className="w-3.5 h-3.5" />
+                        <span>Edit</span>
+                      </button>
+                      <button
+                        onClick={() => handleDeleteOffice(selectedOffice)}
+                        className="text-slate-400 hover:text-rose-600 p-1.5 rounded-lg hover:bg-rose-50 transition-colors flex items-center gap-1 text-xs font-bold"
+                        title="Delete Office"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
                   </div>
 
                   <div>
-                    <h2 className="text-xl font-black text-slate-800">{selectedOffice.company_name}</h2>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="text-xl font-black text-slate-800">{selectedOffice.company_name}</h2>
+                      {selectedOffice.end_date && (
+                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 font-black uppercase tracking-wider border border-rose-200">
+                          {selectedOffice.end_date <= new Date().toISOString().split('T')[0] ? 'Ended / Left' : 'Ending Soon'}
+                        </span>
+                      )}
+                    </div>
                     {selectedOffice.location && (
                       <p className="text-xs text-slate-500 flex items-center gap-1.5 mt-0.5">
                         <MapPin className="w-3.5 h-3.5 text-slate-400" />
@@ -721,29 +785,40 @@ export default function OfficePage() {
             </div>
           )}
 
-          {/* Monthly Received Salary & Carry-Over Balance */}
-          <MonthlySalaryCard
-            key={`office-salary-${salaryRefreshKey}`}
-            type="office"
-            currentMonth={currentMonth}
-            onSalaryChanged={() => {
-              fetchAttendance();
-              setSalaryRefreshKey(k => k + 1);
-            }}
-            userRole={role}
-          />
+          {selectedOffice && (
+            <>
+              {/* Monthly Received Salary & Carry-Over Balance */}
+              <MonthlySalaryCard
+                key={`office-salary-${selectedOffice.id}-${salaryRefreshKey}`}
+                type="office"
+                officeId={selectedOffice.id}
+                endDate={selectedOffice.end_date}
+                joiningDate={selectedOffice.joining_date}
+                orgName={selectedOffice.company_name}
+                currentMonth={currentMonth}
+                onSalaryChanged={() => {
+                  fetchAttendance();
+                  setSalaryRefreshKey(k => k + 1);
+                }}
+                userRole={role}
+              />
 
-          {/* Interactive Attendance Calendar Component */}
-          <AttendanceCalendar
-            type="office"
-            currentMonth={currentMonth}
-            onMonthChange={setCurrentMonth}
-            records={calendarRecords}
-            onSaveStatus={handleSaveStatus}
-            monthlySalary={Number(selectedOffice?.monthly_salary || 0)}
-            paidLeavesDays={Number(selectedOffice?.paid_leaves_days || 0)}
-            perLeaveCut={Number(selectedOffice?.per_leave_cut || 0)}
-          />
+              {/* Interactive Attendance Calendar Component */}
+              <AttendanceCalendar
+                type="office"
+                currentMonth={currentMonth}
+                onMonthChange={setCurrentMonth}
+                records={calendarRecords}
+                onSaveStatus={handleSaveStatus}
+                monthlySalary={Number(selectedOffice.monthly_salary || 0)}
+                paidLeavesDays={Number(selectedOffice.paid_leaves_days || 0)}
+                perLeaveCut={Number(selectedOffice.per_leave_cut || 0)}
+                endDate={selectedOffice.end_date}
+                joiningDate={selectedOffice.joining_date}
+                orgName={selectedOffice.company_name}
+              />
+            </>
+          )}
         </div>
       )}
 

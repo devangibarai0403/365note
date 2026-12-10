@@ -198,6 +198,91 @@ export async function POST(req: NextRequest) {
   }
 }
 
+export async function PUT(req: NextRequest) {
+  const user = await getCurrentUser();
+  if (!user) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
+
+  try {
+    const {
+      id,
+      transaction_date,
+      transaction_type,
+      person_name,
+      amount,
+      payment_mode,
+      reason,
+      for_user,
+    } = await req.json();
+
+    if (!id) {
+      return NextResponse.json({ error: 'Transaction ID is required' }, { status: 400 });
+    }
+
+    if (!transaction_type || !['received', 'sent'].includes(transaction_type)) {
+      return NextResponse.json({ error: 'Valid transaction type is required (received or sent)' }, { status: 400 });
+    }
+
+    if (!person_name || !person_name.trim()) {
+      return NextResponse.json({ error: 'Person name is required' }, { status: 400 });
+    }
+
+    if (amount === undefined || isNaN(Number(amount)) || Number(amount) <= 0) {
+      return NextResponse.json({ error: 'Valid transaction amount is required' }, { status: 400 });
+    }
+
+    const existingRes = await query<{ id: string; user_id: string }>(
+      'SELECT id, user_id FROM public.family_money WHERE id = $1',
+      [id]
+    );
+    if (existingRes.rows.length === 0) {
+      return NextResponse.json({ error: 'Transaction not found' }, { status: 404 });
+    }
+
+    const existing = existingRes.rows[0];
+    if (user.role !== 'admin' && existing.user_id.toLowerCase() !== user.username.toLowerCase()) {
+      return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+    }
+
+    const assignedUser =
+      user.role === 'admin' && for_user ? for_user.toLowerCase() : existing.user_id;
+    const finalDate = transaction_date || new Date().toISOString().split('T')[0];
+    const finalPaymentMode = payment_mode === 'Cash' ? 'Cash' : 'Online';
+
+    const res = await query<FamilyMoneyTransaction>(
+      `UPDATE public.family_money
+       SET user_id = $1,
+           transaction_date = $2,
+           transaction_type = $3,
+           person_name = $4,
+           amount = $5,
+           payment_mode = $6,
+           reason = $7,
+           updated_at = NOW()
+       WHERE id = $8
+       RETURNING 
+         id, user_id, TO_CHAR(transaction_date, 'YYYY-MM-DD') as transaction_date, 
+         transaction_type, person_name, amount, payment_mode, reason, created_at`,
+      [
+        assignedUser,
+        finalDate,
+        transaction_type,
+        person_name.trim(),
+        Number(amount),
+        finalPaymentMode,
+        reason ? reason.trim() : null,
+        id,
+      ]
+    );
+
+    return NextResponse.json({ transaction: res.rows[0] });
+  } catch (error: any) {
+    console.error('Update family money error:', error);
+    return NextResponse.json({ error: error.message }, { status: 500 });
+  }
+}
+
 export async function DELETE(req: NextRequest) {
   const user = await getCurrentUser();
   if (!user) {

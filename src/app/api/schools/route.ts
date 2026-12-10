@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { query } from '@/lib/db';
 import { getCurrentUser } from '@/lib/auth';
 import { SchoolItem } from '@/types';
+import { deleteDocumentFromBlob } from '@/lib/blob';
 
 export async function GET() {
   const user = await getCurrentUser();
@@ -191,6 +192,21 @@ export async function DELETE(req: NextRequest) {
   }
 
   try {
+    // Delete associated document blobs (best-effort)
+    const docsRes = await query<{ file_url: string }>(
+      'SELECT file_url FROM public.school_documents WHERE school_id = $1',
+      [id]
+    );
+    for (const d of docsRes.rows) {
+      if (d.file_url) {
+        try {
+          await deleteDocumentFromBlob(d.file_url);
+        } catch (blobErr) {
+          console.warn('Failed to delete school blob during school delete:', blobErr);
+        }
+      }
+    }
+
     await query('DELETE FROM public.schools WHERE id = $1', [id]);
     return NextResponse.json({ success: true, message: 'School deleted successfully' });
   } catch (error: any) {

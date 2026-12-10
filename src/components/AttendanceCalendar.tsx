@@ -9,6 +9,7 @@ import {
   XCircle,
   Calendar as CalendarIcon,
   Trash2,
+  Ban,
 } from 'lucide-react';
 import {
   format,
@@ -22,6 +23,7 @@ import {
   isSameMonth,
   isSameDay,
   isToday,
+  parseISO,
 } from 'date-fns';
 
 export interface AttendanceRecord {
@@ -40,6 +42,9 @@ interface AttendanceCalendarProps {
   monthlySalary?: number;
   paidLeavesDays?: number;
   perLeaveCut?: number;
+  endDate?: string | null;
+  joiningDate?: string | null;
+  orgName?: string;
 }
 
 export const AttendanceCalendar: React.FC<AttendanceCalendarProps> = ({
@@ -52,10 +57,17 @@ export const AttendanceCalendar: React.FC<AttendanceCalendarProps> = ({
   monthlySalary = 0,
   paidLeavesDays = 0,
   perLeaveCut = 0,
+  endDate: orgEndDate = null,
+  orgName,
 }) => {
   const [selectedDate, setSelectedDate] = useState<Date | null>(null);
   const [selectedNote, setSelectedNote] = useState('');
   const [saving, setSaving] = useState(false);
+
+  const monthStr = format(currentMonth, 'yyyy-MM');
+  const endMonthStr = orgEndDate ? orgEndDate.slice(0, 7) : null;
+  const isAfterEndMonth = Boolean(endMonthStr && monthStr > endMonthStr);
+  const isEndMonth = Boolean(endMonthStr && monthStr === endMonthStr);
 
   const monthStart = startOfMonth(currentMonth);
   const monthEnd = endOfMonth(monthStart);
@@ -64,17 +76,22 @@ export const AttendanceCalendar: React.FC<AttendanceCalendarProps> = ({
 
   const days = eachDayOfInterval({ start: startDate, end: endDate });
 
-  // Map of date string to record
+  // Map of date string to record (ignore any records ahead of orgEndDate)
   const recordsMap = new Map<string, AttendanceRecord>();
-  records.forEach(r => recordsMap.set(r.date, r));
+  records.forEach(r => {
+    if (!orgEndDate || r.date <= orgEndDate) {
+      recordsMap.set(r.date, r);
+    }
+  });
 
-  // Compute monthly totals
+  // Compute monthly totals (only up to orgEndDate)
   let workingCount = 0;
   let leaveByOrgCount = 0;
   let leaveTakenCount = 0;
   let halfDayCount = 0;
 
   records.forEach(r => {
+    if (orgEndDate && r.date > orgEndDate) return;
     if (r.status === 'working') workingCount++;
     else if (r.status === 'leave_by_school' || r.status === 'leave_by_office') leaveByOrgCount++;
     else if (r.status === 'leave_taken') leaveTakenCount++;
@@ -84,21 +101,22 @@ export const AttendanceCalendar: React.FC<AttendanceCalendarProps> = ({
   const effectiveWorkingDays = workingCount + (halfDayCount * 0.5);
   const effectiveLeavesTaken = leaveTakenCount + (halfDayCount * 0.5);
 
-  // Salary cut calculations
-  const salary = Number(monthlySalary || 0);
-  const allowedPaidLeaves = type === 'school' ? 0 : Number(paidLeavesDays || 0);
+  // Salary cut calculations (0 ahead of end_date)
+  const salary = isAfterEndMonth ? 0 : Number(monthlySalary || 0);
+  const allowedPaidLeaves = isAfterEndMonth || type === 'school' ? 0 : Number(paidLeavesDays || 0);
   const leaveCutRate = Number(perLeaveCut) > 0 ? Number(perLeaveCut) : (salary > 0 ? Math.round(salary / 30) : 0);
-  const unpaidLeaves = Math.max(0, effectiveLeavesTaken - allowedPaidLeaves);
-  const totalSalaryCut = Math.round(unpaidLeaves * leaveCutRate);
-  const netEstimatedSalary = Math.max(0, salary - totalSalaryCut);
+  const unpaidLeaves = isAfterEndMonth ? 0 : Math.max(0, effectiveLeavesTaken - allowedPaidLeaves);
+  const totalSalaryCut = isAfterEndMonth ? 0 : Math.round(unpaidLeaves * leaveCutRate);
+  const netEstimatedSalary = isAfterEndMonth ? 0 : Math.max(0, salary - totalSalaryCut);
 
   const orgLeaveLabel = type === 'school' ? 'Leave by School' : 'Leave by Office';
   const orgLeaveStatusKey = type === 'school' ? 'leave_by_school' : 'leave_by_office';
 
   const handleDayClick = (day: Date) => {
     if (readOnly) return;
-    setSelectedDate(day);
     const dateStr = format(day, 'yyyy-MM-dd');
+    if (orgEndDate && dateStr > orgEndDate) return;
+    setSelectedDate(day);
     const existing = recordsMap.get(dateStr);
     setSelectedNote(existing?.note || '');
   };
@@ -138,6 +156,69 @@ export const AttendanceCalendar: React.FC<AttendanceCalendarProps> = ({
     }
     return null;
   };
+
+  if (isAfterEndMonth && orgEndDate) {
+    const endParsed = parseISO(orgEndDate);
+    return (
+      <div className="bg-white rounded-3xl p-8 border border-rose-200/80 shadow-sm space-y-6">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-slate-100">
+          <div className="flex items-center gap-3">
+            <div className="w-11 h-11 rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center border border-rose-100">
+              <Ban className="w-5 h-5" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <h3 className="text-xl font-black text-slate-800">{format(currentMonth, 'MMMM yyyy')}</h3>
+                <span className="px-2.5 py-0.5 rounded-full text-[11px] font-black uppercase tracking-wider bg-rose-100 text-rose-700 border border-rose-200">
+                  Ended / Left
+                </span>
+              </div>
+              <p className="text-xs text-slate-500 mt-0.5">
+                {orgName ? `${orgName} ended` : `${type === 'school' ? 'School' : 'Office'} tenure ended`} on{' '}
+                <strong className="text-rose-700">{format(endParsed, 'd MMM yyyy')}</strong>
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => onMonthChange(subMonths(currentMonth, 1))}
+              className="p-2.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-600 transition-colors"
+              title="Previous Month"
+            >
+              <ChevronLeft className="w-4 h-4" />
+            </button>
+            <button
+              onClick={() => onMonthChange(startOfMonth(endParsed))}
+              className="px-3.5 py-2 rounded-xl text-xs font-bold bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 transition-colors"
+            >
+              View Last Active ({format(endParsed, 'MMM yyyy')})
+            </button>
+            <button
+              onClick={() => onMonthChange(addMonths(currentMonth, 1))}
+              className="p-2.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-600 transition-colors"
+              title="Next Month"
+            >
+              <ChevronRight className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+
+        <div className="py-8 text-center max-w-md mx-auto space-y-3">
+          <div className="w-16 h-16 rounded-3xl bg-rose-50 text-rose-500 flex items-center justify-center mx-auto border border-rose-100">
+            <Ban className="w-8 h-8" />
+          </div>
+          <h4 className="text-lg font-black text-slate-800">
+            Left / Ended on {format(endParsed, 'd MMMM yyyy')}
+          </h4>
+          <p className="text-xs text-slate-500 leading-relaxed">
+            The attendance calendar is stopped and monthly salary is not counted ahead of the end date (₹0 for{' '}
+            {format(currentMonth, 'MMMM yyyy')}).
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">
@@ -293,11 +374,20 @@ export const AttendanceCalendar: React.FC<AttendanceCalendarProps> = ({
               <CalendarIcon className="w-5 h-5" />
             </div>
             <div>
-              <h3 className="text-xl font-bold text-slate-800">
-                {format(currentMonth, 'MMMM yyyy')}
-              </h3>
+              <div className="flex items-center gap-2">
+                <h3 className="text-xl font-bold text-slate-800">
+                  {format(currentMonth, 'MMMM yyyy')}
+                </h3>
+                {isEndMonth && orgEndDate && (
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-rose-100 text-rose-700 border border-rose-200">
+                    Ended on {orgEndDate}
+                  </span>
+                )}
+              </div>
               <p className="text-xs text-slate-500">
-                Click any day to mark 🟢 Working, 🟠 Half Day, 🟡 {orgLeaveLabel}, or 🔴 Leave Taken
+                {isEndMonth && orgEndDate
+                  ? `Attendance locked after end date (${orgEndDate}). Dates ahead of ${orgEndDate} show Left/Ended.`
+                  : `Click any day to mark 🟢 Working, 🟠 Half Day, 🟡 ${orgLeaveLabel}, or 🔴 Leave Taken`}
               </p>
             </div>
           </div>
@@ -341,10 +431,13 @@ export const AttendanceCalendar: React.FC<AttendanceCalendarProps> = ({
             const isCurrentMonth = isSameMonth(day, currentMonth);
             const isCurrentToday = isToday(day);
             const isSelected = selectedDate && isSameDay(day, selectedDate);
+            const isAfterEndDate = Boolean(orgEndDate && dateStr > orgEndDate);
 
             let bgClass = 'bg-slate-50/60 border-slate-100 hover:bg-indigo-50/50 hover:border-indigo-200';
             if (!isCurrentMonth) {
               bgClass = 'opacity-30 bg-slate-50/20 border-transparent';
+            } else if (isAfterEndDate) {
+              bgClass = 'bg-slate-100/70 border-slate-200/70 opacity-60 cursor-not-allowed';
             } else if (record?.status === 'working') {
               bgClass = 'bg-emerald-50/60 border-emerald-200 hover:bg-emerald-100/60';
             } else if (record?.status === 'half_day') {
@@ -358,6 +451,8 @@ export const AttendanceCalendar: React.FC<AttendanceCalendarProps> = ({
             return (
               <button
                 key={dateStr}
+                type="button"
+                disabled={isAfterEndDate || readOnly}
                 onClick={() => handleDayClick(day)}
                 className={`min-h-[70px] sm:min-h-[85px] p-2 rounded-2xl border text-left flex flex-col justify-between transition-all relative ${bgClass} ${
                   isSelected ? 'ring-2 ring-indigo-500 shadow-md scale-[1.02]' : ''
@@ -369,39 +464,49 @@ export const AttendanceCalendar: React.FC<AttendanceCalendarProps> = ({
                       isCurrentToday
                         ? 'bg-indigo-600 text-white'
                         : isCurrentMonth
-                        ? 'text-slate-700'
+                        ? isAfterEndDate
+                          ? 'text-slate-400 line-through'
+                          : 'text-slate-700'
                         : 'text-slate-400'
                     }`}
                   >
                     {format(day, 'd')}
                   </span>
-                  {getStatusBadge(record?.status)}
+                  {!isAfterEndDate && getStatusBadge(record?.status)}
                 </div>
 
-                {record?.status && (
+                {isAfterEndDate && isCurrentMonth ? (
                   <div className="mt-1">
-                    <span
-                      className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md uppercase tracking-tight block truncate ${
-                        record.status === 'working'
-                          ? 'text-emerald-800 bg-emerald-100/80'
-                          : record.status === 'half_day'
-                          ? 'text-orange-800 bg-orange-100/80'
-                          : record.status === 'leave_taken'
-                          ? 'text-rose-800 bg-rose-100/80'
-                          : 'text-amber-800 bg-amber-100/80'
-                      }`}
-                    >
-                      {record.status === 'working'
-                        ? 'Working'
-                        : record.status === 'half_day'
-                        ? 'Half Day (0.5)'
-                        : record.status === 'leave_taken'
-                        ? 'Leave Taken'
-                        : type === 'school'
-                        ? 'School Leave'
-                        : 'Office Leave'}
+                    <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md uppercase tracking-tight block truncate text-rose-700 bg-rose-100/70">
+                      Left / Ended
                     </span>
                   </div>
+                ) : (
+                  record?.status && (
+                    <div className="mt-1">
+                      <span
+                        className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md uppercase tracking-tight block truncate ${
+                          record.status === 'working'
+                            ? 'text-emerald-800 bg-emerald-100/80'
+                            : record.status === 'half_day'
+                            ? 'text-orange-800 bg-orange-100/80'
+                            : record.status === 'leave_taken'
+                            ? 'text-rose-800 bg-rose-100/80'
+                            : 'text-amber-800 bg-amber-100/80'
+                        }`}
+                      >
+                        {record.status === 'working'
+                          ? 'Working'
+                          : record.status === 'half_day'
+                          ? 'Half Day (0.5)'
+                          : record.status === 'leave_taken'
+                          ? 'Leave Taken'
+                          : type === 'school'
+                          ? 'School Leave'
+                          : 'Office Leave'}
+                      </span>
+                    </div>
+                  )
                 )}
               </button>
             );

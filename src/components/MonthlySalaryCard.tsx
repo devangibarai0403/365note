@@ -24,6 +24,10 @@ import { PaymentMode, SalaryPayment } from '@/types';
 interface MonthlySalaryCardProps {
   type: 'school' | 'office';
   schoolId?: string;
+  officeId?: string;
+  endDate?: string | null;
+  joiningDate?: string | null;
+  orgName?: string;
   currentMonth: Date;
   onSalaryChanged?: () => void;
   userRole?: string | null;
@@ -32,6 +36,10 @@ interface MonthlySalaryCardProps {
 export const MonthlySalaryCard: React.FC<MonthlySalaryCardProps> = ({
   type,
   schoolId,
+  officeId,
+  endDate,
+  joiningDate,
+  orgName,
   currentMonth,
   onSalaryChanged,
   userRole,
@@ -63,6 +71,8 @@ export const MonthlySalaryCard: React.FC<MonthlySalaryCardProps> = ({
       let url = `/api/salary-payments?type=${type}&month=${monthStr}`;
       if (type === 'school' && schoolId) {
         url += `&school_id=${schoolId}`;
+      } else if (type === 'office' && officeId) {
+        url += `&office_id=${officeId}`;
       }
 
       const [resSal, resBal] = await Promise.all([
@@ -89,7 +99,7 @@ export const MonthlySalaryCard: React.FC<MonthlySalaryCardProps> = ({
     } finally {
       setLoading(false);
     }
-  }, [type, schoolId, monthStr, targetUser]);
+  }, [type, schoolId, officeId, monthStr, targetUser]);
 
   useEffect(() => {
     fetchSalaryData();
@@ -163,6 +173,7 @@ export const MonthlySalaryCard: React.FC<MonthlySalaryCardProps> = ({
           body: JSON.stringify({
             type,
             school_id: schoolId || undefined,
+            office_id: officeId || undefined,
             month: monthStr,
             amount: amt,
             payment_mode: modeInput,
@@ -209,8 +220,14 @@ export const MonthlySalaryCard: React.FC<MonthlySalaryCardProps> = ({
     }
   };
 
-  const baseSalary = Number(summary?.base_salary || 0);
-  const netEstimatedSalary = Number(summary?.net_estimated_salary || 0);
+  const effectiveEndDate = endDate ?? summary?.end_date ?? null;
+  const endMonthStr = effectiveEndDate ? String(effectiveEndDate).slice(0, 7) : null;
+  const isEndedMonth = Boolean(summary?.is_ended_month || (endMonthStr && monthStr > endMonthStr));
+  const todayStr = format(new Date(), 'yyyy-MM-dd');
+  const hasEnded = Boolean(effectiveEndDate && effectiveEndDate < todayStr);
+
+  const baseSalary = isEndedMonth ? 0 : Number(summary?.base_salary || 0);
+  const netEstimatedSalary = isEndedMonth ? 0 : Number(summary?.net_estimated_salary || 0);
   const previousBalance = Number(summary?.previous_balance || 0);
   const totalReceivable = Number(summary?.total_receivable || 0);
   const totalReceived = Number(summary?.total_received || 0);
@@ -234,9 +251,16 @@ export const MonthlySalaryCard: React.FC<MonthlySalaryCardProps> = ({
               <span className="text-xs px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-600 font-bold">
                 {monthDisplay}
               </span>
+              {(hasEnded || isEndedMonth) && (
+                <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-rose-100 text-rose-700 border border-rose-200 font-extrabold uppercase tracking-wider">
+                  Ended / Left ({effectiveEndDate})
+                </span>
+              )}
             </div>
             <p className="text-xs text-slate-500">
-              Track expected monthly net salary, previous carried dues, received payments & live balance
+              {isEndedMonth
+                ? `Tenure at ${orgName || summary?.source_name || 'workplace'} ended on ${effectiveEndDate} — no new salary counted for ${monthDisplay}`
+                : 'Track expected monthly net salary, previous carried dues, received payments & live balance'}
             </p>
           </div>
         </div>
@@ -258,7 +282,12 @@ export const MonthlySalaryCard: React.FC<MonthlySalaryCardProps> = ({
           )}
 
           {/* Status Badge */}
-          {totalReceived === 0 ? (
+          {isEndedMonth && Math.abs(balanceRemaining) < 0.01 ? (
+            <span className="px-3 py-1.5 rounded-xl bg-slate-100 text-slate-700 border border-slate-200 text-xs font-bold flex items-center gap-1.5">
+              <CheckCircle2 className="w-3.5 h-3.5 text-slate-500" />
+              <span>Ended / Left (₹0 Due)</span>
+            </span>
+          ) : totalReceived === 0 && balanceRemaining > 0 ? (
             <span className="px-3 py-1.5 rounded-xl bg-amber-50 text-amber-700 border border-amber-200 text-xs font-bold flex items-center gap-1.5">
               <AlertCircle className="w-3.5 h-3.5 text-amber-500" />
               <span>Pending Received</span>
@@ -316,8 +345,14 @@ export const MonthlySalaryCard: React.FC<MonthlySalaryCardProps> = ({
             ₹{netEstimatedSalary.toLocaleString('en-IN')}
           </span>
           <span className="text-[10px] text-slate-400 block mt-0.5">
-            Base: ₹{baseSalary.toLocaleString('en-IN')}
-            {summary?.leave_deduction > 0 && ` - ₹${summary.leave_deduction} cuts`}
+            {isEndedMonth
+              ? `Ended on ${effectiveEndDate} (Not counted)`
+              : (
+                <>
+                  Base: ₹{baseSalary.toLocaleString('en-IN')}
+                  {summary?.leave_deduction > 0 && ` - ₹${summary.leave_deduction} cuts`}
+                </>
+              )}
           </span>
         </div>
 

@@ -16,6 +16,7 @@ export async function GET(req: NextRequest) {
   }
 
   const { searchParams } = new URL(req.url);
+  const officeId = searchParams.get('office_id');
   const month = searchParams.get('month'); // YYYY-MM
   const date = searchParams.get('date');
 
@@ -33,6 +34,11 @@ export async function GET(req: NextRequest) {
       WHERE 1=1
     `;
     const params: any[] = [];
+
+    if (officeId) {
+      params.push(officeId);
+      sql += ` AND office_id = $${params.length}`;
+    }
 
     if (date) {
       params.push(date);
@@ -93,14 +99,18 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const { status_date, status, note } = await req.json();
+    const { office_id, status_date, status, note } = await req.json();
 
     if (!status_date || !status) {
       return NextResponse.json({ error: 'Status date and status are required' }, { status: 400 });
     }
 
     if (status === 'clear' || status === 'none') {
-      await query('DELETE FROM public.office_daily_status WHERE status_date = $1', [status_date]);
+      if (office_id) {
+        await query('DELETE FROM public.office_daily_status WHERE office_id = $1 AND status_date = $2', [office_id, status_date]);
+      } else {
+        await query('DELETE FROM public.office_daily_status WHERE status_date = $1', [status_date]);
+      }
       return NextResponse.json({ success: true, cleared: true, status_date });
     }
 
@@ -108,9 +118,24 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Invalid office status' }, { status: 400 });
     }
 
-    // Get office id if any
-    const officeRes = await query('SELECT id FROM public.office LIMIT 1');
+    // Resolve target office and enforce end_date cutoff
+    const officeRes = office_id
+      ? await query<{ id: string; end_date: string | null }>(
+          `SELECT id, TO_CHAR(end_date, 'YYYY-MM-DD') as end_date FROM public.office WHERE id = $1`,
+          [office_id]
+        )
+      : await query<{ id: string; end_date: string | null }>(
+          `SELECT id, TO_CHAR(end_date, 'YYYY-MM-DD') as end_date FROM public.office ORDER BY created_at ASC LIMIT 1`
+        );
     const officeId = officeRes.rows[0]?.id || null;
+    const endDate = officeRes.rows[0]?.end_date || null;
+
+    if (endDate && status_date > endDate) {
+      return NextResponse.json(
+        { error: `Office tenure ended on ${endDate}. Cannot mark attendance ahead of end date.` },
+        { status: 400 }
+      );
+    }
 
     const res = await query<OfficeDailyStatus>(
       `INSERT INTO public.office_daily_status 
@@ -118,6 +143,7 @@ export async function POST(req: NextRequest) {
        VALUES ($1, $2, $3, $4, $5)
        ON CONFLICT (status_date)
        DO UPDATE SET 
+         office_id = EXCLUDED.office_id,
          status = EXCLUDED.status,
          note = EXCLUDED.note,
          updated_at = NOW()

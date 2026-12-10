@@ -16,6 +16,8 @@ import {
   TrendingDown,
   Loader2,
   Users,
+  Edit3,
+  X,
 } from 'lucide-react';
 
 export default function DailyKharchaPage() {
@@ -47,6 +49,15 @@ export default function DailyKharchaPage() {
   const [expenseDate, setExpenseDate] = useState(new Date().toISOString().split('T')[0]);
   const [forUser, setForUser] = useState(role === 'shrikesh' ? 'shrikesh' : 'devangi');
   const [submitting, setSubmitting] = useState(false);
+
+  // Edit Expense Modal state
+  const [editingExpense, setEditingExpense] = useState<DailyKharcha | null>(null);
+  const [editAmount, setEditAmount] = useState('');
+  const [editSpentOn, setEditSpentOn] = useState('');
+  const [editPaymentMode, setEditPaymentMode] = useState<'Cash' | 'Online'>('Cash');
+  const [editExpenseDate, setEditExpenseDate] = useState('');
+  const [editForUser, setEditForUser] = useState<'devangi' | 'shrikesh'>('devangi');
+  const [savingEdit, setSavingEdit] = useState(false);
 
   // Balance state
   const [balance, setBalance] = useState<UserBalance | null>(null);
@@ -129,6 +140,56 @@ export default function DailyKharchaPage() {
       toast('Failed to save expense', 'error');
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  // Handle Open Edit Expense Modal
+  const handleOpenEditExpense = (item: DailyKharcha) => {
+    setEditingExpense(item);
+    setEditAmount(String(item.amount));
+    setEditSpentOn(item.spent_on);
+    setEditPaymentMode(item.payment_mode === 'Online' ? 'Online' : 'Cash');
+    setEditExpenseDate(item.expense_date);
+    setEditForUser(item.user_id?.toLowerCase() === 'shrikesh' ? 'shrikesh' : 'devangi');
+  };
+
+  // Handle Save Edited Expense
+  const handleSaveEditExpense = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingExpense) return;
+    if (!editAmount || isNaN(Number(editAmount)) || Number(editAmount) <= 0 || !editSpentOn.trim()) {
+      toast('Please enter a valid amount and what it was spent on', 'error');
+      return;
+    }
+
+    setSavingEdit(true);
+    try {
+      const res = await fetch('/api/kharcha', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: editingExpense.id,
+          amount: Number(editAmount),
+          spent_on: editSpentOn.trim(),
+          payment_mode: editPaymentMode,
+          expense_date: editExpenseDate,
+          for_user: role === 'admin' ? editForUser : undefined,
+        }),
+      });
+
+      if (res.ok) {
+        toast('Expense updated and balance adjusted!', 'success');
+        setEditingExpense(null);
+        fetchExpenses();
+        fetchBalance();
+      } else {
+        const err = await res.json();
+        toast(err.error || 'Failed to update expense', 'error');
+      }
+    } catch {
+      toast('Failed to update expense', 'error');
+    } finally {
+      setSavingEdit(false);
     }
   };
 
@@ -550,14 +611,23 @@ export default function DailyKharchaPage() {
                       <td className="py-3 px-3 font-black text-slate-800">
                         ₹{Number(item.amount).toLocaleString('en-IN')}
                       </td>
-                      <td className="py-3 px-3 text-right">
-                        <button
-                          onClick={() => handleDeleteExpense(item.id)}
-                          className="p-1 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors"
-                          title="Delete Expense"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                      <td className="py-3 px-3 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center justify-end gap-1">
+                          <button
+                            onClick={() => handleOpenEditExpense(item)}
+                            className="p-1.5 rounded-lg text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 transition-colors"
+                            title="Edit Expense"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            onClick={() => handleDeleteExpense(item.id)}
+                            className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors"
+                            title="Delete Expense"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -567,6 +637,158 @@ export default function DailyKharchaPage() {
           )}
         </div>
       </div>
+
+      {/* Edit Expense Modal */}
+      {editingExpense && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm animate-in fade-in">
+          <div className="bg-white rounded-3xl p-6 shadow-2xl max-w-md w-full border border-slate-100 space-y-4">
+            <div className="flex items-start justify-between border-b border-slate-100 pb-3">
+              <div>
+                <span className="text-[10px] uppercase font-bold text-indigo-600">Edit Kharcha Entry</span>
+                <h3 className="text-lg font-bold text-slate-800">Update Expense</h3>
+                <p className="text-xs text-slate-400">Changes update your live available balance immediately.</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingExpense(null)}
+                className="p-1.5 rounded-xl text-slate-400 hover:text-slate-600 hover:bg-slate-100"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveEditExpense} className="space-y-4">
+              {role === 'admin' && (
+                <div>
+                  <label className="block text-xs font-semibold uppercase text-slate-500 mb-1">
+                    Assign To User *
+                  </label>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setEditForUser('devangi')}
+                      className={`py-2 px-3 rounded-xl text-xs font-bold border transition-all ${
+                        editForUser === 'devangi'
+                          ? 'bg-rose-50 border-rose-500 text-rose-700'
+                          : 'border-slate-200 text-slate-600'
+                      }`}
+                    >
+                      Devangi
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEditForUser('shrikesh')}
+                      className={`py-2 px-3 rounded-xl text-xs font-bold border transition-all ${
+                        editForUser === 'shrikesh'
+                          ? 'bg-sky-50 border-sky-500 text-sky-700'
+                          : 'border-slate-200 text-slate-600'
+                      }`}
+                    >
+                      Shrikesh
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-semibold uppercase text-slate-500 mb-1">
+                  Amount Spent (₹) *
+                </label>
+                <div className="relative">
+                  <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 font-bold text-lg">
+                    ₹
+                  </span>
+                  <input
+                    type="number"
+                    step="any"
+                    min="1"
+                    value={editAmount}
+                    onChange={e => setEditAmount(e.target.value)}
+                    required
+                    className="w-full pl-9 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-lg font-black text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold uppercase text-slate-500 mb-1">
+                  Amount Spent On *
+                </label>
+                <input
+                  type="text"
+                  value={editSpentOn}
+                  onChange={e => setEditSpentOn(e.target.value)}
+                  required
+                  className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold uppercase text-slate-500 mb-1">
+                    Payment Mode *
+                  </label>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setEditPaymentMode('Cash')}
+                      className={`py-2 px-2 rounded-xl text-xs font-bold border transition-all text-center ${
+                        editPaymentMode === 'Cash'
+                          ? 'bg-emerald-50 border-emerald-500 text-emerald-700'
+                          : 'border-slate-200 text-slate-600 hover:bg-slate-50'
+                      }`}
+                    >
+                      💵 Cash
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEditPaymentMode('Online')}
+                      className={`py-2 px-2 rounded-xl text-xs font-bold border transition-all text-center ${
+                        editPaymentMode === 'Online'
+                          ? 'bg-indigo-50 border-indigo-500 text-indigo-700'
+                          : 'border-slate-200 text-slate-600 hover:bg-slate-50'
+                      }`}
+                    >
+                      📱 Online
+                    </button>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold uppercase text-slate-500 mb-1">
+                    Date
+                  </label>
+                  <input
+                    type="date"
+                    value={editExpenseDate}
+                    onChange={e => setEditExpenseDate(e.target.value)}
+                    required
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  />
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingExpense(null)}
+                  className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingEdit}
+                  className="px-5 py-2 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white shadow-md shadow-indigo-100 flex items-center gap-1.5 disabled:opacity-50"
+                >
+                  {savingEdit && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  <span>Save Changes</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

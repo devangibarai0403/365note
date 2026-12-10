@@ -61,9 +61,12 @@ export default function SchoolPage() {
       const res = await fetch('/api/schools');
       if (res.ok) {
         const data = await res.json();
-        setSchools(data.schools || []);
-        if (data.schools?.length > 0 && !selectedSchoolId) {
-          setSelectedSchoolId(data.schools[0].id);
+        const list: SchoolItem[] = data.schools || [];
+        setSchools(list);
+        if (list.length > 0 && (!selectedSchoolId || !list.some(s => s.id === selectedSchoolId))) {
+          setSelectedSchoolId(list[0].id);
+        } else if (list.length === 0) {
+          setSelectedSchoolId('');
         }
       }
     } catch (e) {
@@ -212,6 +215,33 @@ export default function SchoolPage() {
     }
   };
 
+  // Handle Delete School
+  const handleDeleteSchool = async (school: SchoolItem) => {
+    if (
+      !confirm(
+        `Are you sure you want to delete "${school.name}"? This will remove the school, its attendance records, and attached documents.`
+      )
+    ) {
+      return;
+    }
+    try {
+      const res = await fetch(`/api/schools?id=${school.id}`, { method: 'DELETE' });
+      if (res.ok) {
+        toast(`School "${school.name}" deleted`, 'info');
+        const remaining = schools.filter(s => s.id !== school.id);
+        setSelectedSchoolId(remaining.length > 0 ? remaining[0].id : '');
+        await fetchSchools();
+        await fetchAttendance();
+        setSalaryRefreshKey(k => k + 1);
+      } else {
+        const err = await res.json();
+        toast(err.error || 'Failed to delete school', 'error');
+      }
+    } catch {
+      toast('Failed to delete school', 'error');
+    }
+  };
+
   // Handle Document Upload to Vercel Blob
   const handleUploadDocument = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -316,19 +346,33 @@ export default function SchoolPage() {
           {/* School Selector Tabs */}
           <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 pb-3">
             <span className="text-xs font-bold uppercase text-slate-400 mr-2">Select School:</span>
-            {schools.map(s => (
-              <button
-                key={s.id}
-                onClick={() => setSelectedSchoolId(s.id)}
-                className={`px-4 py-2 rounded-2xl text-xs font-bold transition-all ${
-                  selectedSchoolId === s.id
-                    ? 'bg-emerald-600 text-white shadow-md shadow-emerald-100'
-                    : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
-                }`}
-              >
-                {s.name}
-              </button>
-            ))}
+            {schools.map(s => {
+              const isLeft = Boolean(s.end_date && s.end_date <= new Date().toISOString().split('T')[0]);
+              return (
+                <button
+                  key={s.id}
+                  onClick={() => setSelectedSchoolId(s.id)}
+                  className={`px-4 py-2 rounded-2xl text-xs font-bold transition-all flex items-center gap-1.5 ${
+                    selectedSchoolId === s.id
+                      ? 'bg-emerald-600 text-white shadow-md shadow-emerald-100'
+                      : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
+                  }`}
+                >
+                  <span>{s.name}</span>
+                  {isLeft && (
+                    <span
+                      className={`text-[9px] px-1.5 py-0.5 rounded-full uppercase font-black ${
+                        selectedSchoolId === s.id
+                          ? 'bg-white/20 text-white'
+                          : 'bg-rose-100 text-rose-700'
+                      }`}
+                    >
+                      Ended
+                    </span>
+                  )}
+                </button>
+              );
+            })}
           </div>
 
           {/* Selected School Details & Documents Strip */}
@@ -342,16 +386,33 @@ export default function SchoolPage() {
                       Salary & Leave Policy
                     </span>
                     {(role === 'admin' || role === 'devangi') && (
-                      <button
-                        onClick={() => handleOpenEditSchool(selectedSchool)}
-                        className="p-1 rounded-lg text-slate-400 hover:text-emerald-700 hover:bg-emerald-50 transition-colors"
-                        title="Edit Salary & Leaves"
-                      >
-                        <Edit2 className="w-3.5 h-3.5" />
-                      </button>
+                      <div className="flex items-center gap-1">
+                        <button
+                          onClick={() => handleOpenEditSchool(selectedSchool)}
+                          className="p-1 rounded-lg text-slate-400 hover:text-emerald-700 hover:bg-emerald-50 transition-colors"
+                          title="Edit School, End Date & Leaves"
+                        >
+                          <Edit2 className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          onClick={() => handleDeleteSchool(selectedSchool)}
+                          className="p-1 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors"
+                          title="Delete School"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     )}
                   </div>
                   <div className="mt-2 space-y-1.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-sm font-black text-slate-800">{selectedSchool.name}</span>
+                      {selectedSchool.end_date && (
+                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 font-black uppercase tracking-wider border border-rose-200">
+                          {selectedSchool.end_date <= new Date().toISOString().split('T')[0] ? 'Ended / Left' : 'Ending Soon'}
+                        </span>
+                      )}
+                    </div>
                     <div>
                       <span className="text-xs text-slate-400">Monthly Base Salary:</span>
                       <span className="text-xl font-black text-emerald-700 block">
@@ -452,6 +513,9 @@ export default function SchoolPage() {
             key={`school-salary-${selectedSchoolId}-${salaryRefreshKey}`}
             type="school"
             schoolId={selectedSchoolId}
+            endDate={selectedSchool?.end_date}
+            joiningDate={selectedSchool?.joining_date}
+            orgName={selectedSchool?.name}
             currentMonth={currentMonth}
             onSalaryChanged={() => {
               fetchAttendance();
@@ -470,6 +534,9 @@ export default function SchoolPage() {
             monthlySalary={Number(selectedSchool?.monthly_salary || 0)}
             paidLeavesDays={0}
             perLeaveCut={Number(selectedSchool?.per_leave_cut || 0)}
+            endDate={selectedSchool?.end_date}
+            joiningDate={selectedSchool?.joining_date}
+            orgName={selectedSchool?.name}
           />
         </div>
       )}

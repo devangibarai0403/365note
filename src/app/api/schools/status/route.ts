@@ -118,6 +118,18 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Invalid status value' }, { status: 400 });
     }
 
+    const schoolRes = await query<{ end_date: string | null }>(
+      `SELECT TO_CHAR(end_date, 'YYYY-MM-DD') as end_date FROM public.schools WHERE id = $1`,
+      [school_id]
+    );
+    const endDate = schoolRes.rows[0]?.end_date || null;
+    if (endDate && status_date > endDate) {
+      return NextResponse.json(
+        { error: `School tenure ended on ${endDate}. Cannot mark attendance ahead of end date.` },
+        { status: 400 }
+      );
+    }
+
     const res = await query<SchoolDailyStatus>(
       `INSERT INTO public.school_daily_status 
         (school_id, status_date, status, user_id, note)

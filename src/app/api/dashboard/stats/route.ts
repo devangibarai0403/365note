@@ -99,7 +99,9 @@ export async function GET(req: NextRequest) {
     };
 
     if (user.role === 'admin' || user.role === 'devangi') {
-      const schoolsCountRes = await query('SELECT COUNT(*) as count FROM public.schools WHERE is_active = TRUE');
+      const schoolsCountRes = await query(
+        'SELECT COUNT(*) as count FROM public.schools WHERE is_active = TRUE AND (end_date IS NULL OR end_date >= CURRENT_DATE)'
+      );
       const schoolAttendanceRes = await query<{ status: string; count: string }>(
         `SELECT status, COUNT(*) as count 
          FROM public.school_daily_status 

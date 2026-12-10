@@ -138,6 +138,79 @@ export async function POST(req: NextRequest) {
   }
 }
 
+export async function PUT(req: NextRequest) {
+  const user = await getCurrentUser();
+  if (!user) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
+
+  try {
+    const { id, amount, spent_on, payment_mode, expense_date, category, for_user } = await req.json();
+
+    if (!id) {
+      return NextResponse.json({ error: 'Expense ID is required' }, { status: 400 });
+    }
+
+    if (amount === undefined || amount === null || isNaN(Number(amount)) || Number(amount) <= 0) {
+      return NextResponse.json({ error: 'Valid expense amount is required (min ₹1)' }, { status: 400 });
+    }
+
+    if (!spent_on || !spent_on.trim()) {
+      return NextResponse.json({ error: 'What the money was spent on is required' }, { status: 400 });
+    }
+
+    if (!payment_mode || !['Cash', 'Online'].includes(payment_mode)) {
+      return NextResponse.json({ error: 'Payment mode must be Cash or Online' }, { status: 400 });
+    }
+
+    const existingRes = await query<{ id: string; user_id: string; category: string }>(
+      'SELECT id, user_id, category FROM public.daily_kharcha WHERE id = $1',
+      [id]
+    );
+    if (existingRes.rows.length === 0) {
+      return NextResponse.json({ error: 'Expense entry not found' }, { status: 404 });
+    }
+
+    const existing = existingRes.rows[0];
+    if (user.role !== 'admin' && existing.user_id.toLowerCase() !== user.username.toLowerCase()) {
+      return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+    }
+
+    const assignedUser =
+      user.role === 'admin' && for_user ? for_user.toLowerCase() : existing.user_id;
+    const finalDate = expense_date || new Date().toISOString().split('T')[0];
+
+    const res = await query<DailyKharcha>(
+      `UPDATE public.daily_kharcha
+       SET user_id = $1,
+           expense_date = $2,
+           amount = $3,
+           spent_on = $4,
+           payment_mode = $5,
+           category = $6,
+           updated_at = NOW()
+       WHERE id = $7
+       RETURNING 
+         id, user_id, TO_CHAR(expense_date, 'YYYY-MM-DD') as expense_date, 
+         amount, spent_on, payment_mode, category, created_at`,
+      [
+        assignedUser,
+        finalDate,
+        Number(amount),
+        spent_on.trim(),
+        payment_mode,
+        category || existing.category || 'General',
+        id,
+      ]
+    );
+
+    return NextResponse.json({ expense: res.rows[0] });
+  } catch (error: any) {
+    console.error('Update kharcha error:', error);
+    return NextResponse.json({ error: error.message }, { status: 500 });
+  }
+}
+
 export async function DELETE(req: NextRequest) {
   const user = await getCurrentUser();
   if (!user) {
